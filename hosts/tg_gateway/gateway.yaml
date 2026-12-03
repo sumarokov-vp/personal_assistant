@@ -1,0 +1,19 @@
+# Настройки шлюза Telegram ↔ RabbitMQ. Секретов здесь нет — только пути к записям pass.
+# install.sh копирует файл в рантайм (~/docker/personal_assistant/tg-gateway/app/gateway.yaml).
+
+# Боты, которых шлюз читает getUpdates и от чьего имени отправляет из tg.out.
+# name — username бота: он же первая часть ключа маршрута `<name>.<chat_id>` и поле `bot` в tg.out.
+bots:
+  - name: most_a_sumarokov_bot
+    token_pass_entry: work/projects/most/agents/telegram/bot-sumarokov
+
+# Брокер — общий RabbitMQ на Mac mini, топологию vhost tg заводит deploy/rabbitmq/tg.sh.
+amqp:
+  host: 127.0.0.1
+  port: 5672
+  vhost: tg
+  user: tg-gateway
+  password_pass_entry: work/local/rabbitmq/tg/tg-gateway
+  inbound_exchange: tg
+  outbound_queue: tg.out
+  failed_exchange: tg.out.failed
