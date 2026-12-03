@@ -1,0 +1,33 @@
+{
+  "vhosts": [{"name": "tg"}],
+  "exchanges": [
+    {"name": "tg", "vhost": "tg", "type": "topic", "durable": true, "auto_delete": false,
+     "internal": false, "arguments": {"alternate-exchange": "tg.unrouted"}},
+    {"name": "tg.unrouted", "vhost": "tg", "type": "fanout", "durable": true, "auto_delete": false,
+     "internal": false, "arguments": {}},
+    {"name": "tg.out", "vhost": "tg", "type": "fanout", "durable": true, "auto_delete": false,
+     "internal": false, "arguments": {}},
+    {"name": "tg.out.failed", "vhost": "tg", "type": "fanout", "durable": true, "auto_delete": false,
+     "internal": false, "arguments": {}}
+  ],
+  "queues": [
+    {"name": "tg.most", "vhost": "tg", "durable": true, "auto_delete": false,
+     "arguments": {"x-queue-type": "classic"}},
+    {"name": "tg.unrouted", "vhost": "tg", "durable": true, "auto_delete": false,
+     "arguments": {"x-queue-type": "classic"}},
+    {"name": "tg.out", "vhost": "tg", "durable": true, "auto_delete": false,
+     "arguments": {"x-queue-type": "classic"}},
+    {"name": "tg.out.failed", "vhost": "tg", "durable": true, "auto_delete": false,
+     "arguments": {"x-queue-type": "classic"}}
+  ],
+  "bindings": [
+    {"source": "tg", "vhost": "tg", "destination": "tg.most", "destination_type": "queue",
+     "routing_key": "most_a_sumarokov_bot.-5522484542", "arguments": {}},
+    {"source": "tg.unrouted", "vhost": "tg", "destination": "tg.unrouted", "destination_type": "queue",
+     "routing_key": "", "arguments": {}},
+    {"source": "tg.out", "vhost": "tg", "destination": "tg.out", "destination_type": "queue",
+     "routing_key": "", "arguments": {}},
+    {"source": "tg.out.failed", "vhost": "tg", "destination": "tg.out.failed", "destination_type": "queue",
+     "routing_key": "", "arguments": {}}
+  ]
+}

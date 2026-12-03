@@ -1178,3 +1178,44 @@ WhatsApp Desktop на Mac mini держит переписку в `~/Library/Gro
 - Проверить: `launchctl print gui/<uid>/com.sumarokov.personal-assistant.whatsapp-web`,
   `curl -H "Authorization: Bearer <ключ>" http://127.0.0.1:18790/v1/health`,
   `lsof -iTCP:18790 -sTCP:LISTEN` (только `127.0.0.1`), `tail ~/Library/Logs/personal_assistant/whatsapp_web.log`
+
+### Шлюз Telegram (хостовый сервис)
+
+Единственный читатель `getUpdates` ботов из `hosts/tg_gateway/gateway.yaml` (пока один —
+`most_a_sumarokov_bot`, бот агента владельца в чатах Моста): у токена бота один поток обновлений,
+второй читатель получает 409 или съедает сообщения соседа. Шлюз раскладывает апдейты по очередям
+RabbitMQ, получатели читают свои очереди и отвечают через `tg.out` — токен есть только у шлюза.
+Отдельный uv-проект `hosts/tg_gateway/` (вне образа бота и его mypy/import-linter/pytest), образец
+устройства — WhatsApp Web выше; подробности — `hosts/tg_gateway/README.md`.
+
+- Брокер — vhost `tg`, топологию и учётки заводит `deploy/rabbitmq/tg.sh`: topic-exchange `tg`
+  (alternate exchange → `tg.unrouted`), очереди получателей привязываются ключом `<бот>.<chat_id>`
+  (`tg.most` — чат «Most development»); исходящие — fanout `tg.out` → очередь `tg.out`, отказы —
+  fanout `tg.out.failed`. Учётка шлюза `tg-gateway`, пароль — pass `work/local/rabbitmq/tg/tg-gateway`
+- Входящие (поток на бота, своё соединение): `getUpdates` (long polling 25 с) → сырой update JSON
+  в `tg` ключом `<бот>.<chat_id>` (chat из любого объекта апдейта, у `callback_query` — из
+  `message`; без чата — `<бот>.none`, ляжет в `tg.unrouted`), publisher confirms. Offset — в
+  `~/docker/personal_assistant/tg-gateway/state/<бот>/offset` (число строкой, атомарная запись) и
+  только после подтверждения брокером всей пачки: обрыв — пачка придёт снова, получатель
+  отличает повтор по `update_id`. Файла нет — стартовый offset из `--initial-offset-file`
+  (plist передаёт offset agent-chat `~/.local/state/most-agent-chat/<бот>/offset` — переключение
+  без потерь и повторов)
+- Исходящие (один поток, своё соединение, prefetch 1): `{bot, chat_id, text, reply_to_message_id?}`
+  → `sendMessage` (ответ — `reply_parameters` с `allow_sending_without_reply`) → ack после ответа
+  Telegram. 4xx кроме 429, нечитаемое сообщение, неизвестный бот — запись `{message, error,
+  failed_at}` в `tg.out.failed` с подтверждением, потом ack. 429 — nack с возвратом и пауза
+  `retry_after`; 5xx и сеть — nack и пауза 1→60 с (`connection.sleep`, heartbeat идёт)
+- Сбой брокера или Telegram — лог, пауза, переподключение внутри процесса; упал процесс — поднимет
+  launchd. Токены и пароль читаются из pass при старте (`pass show`, `GNUPGHOME=~/.config/gnupg`
+  в plist — как у agent-chat-poll), на диск не пишутся; ошибка Telegram в логе — кодом и
+  описанием, без URL (в нём токен)
+- launchd-агент `com.sumarokov.personal-assistant.tg-gateway` (`RunAtLoad`, `KeepAlive`,
+  `ThrottleInterval` 10), лог — `~/Library/Logs/personal_assistant/tg_gateway.log`. Рантайм —
+  `~/docker/personal_assistant/tg-gateway/app` (`rsync --checksum` + `uv sync --locked --no-dev`,
+  `kickstart -k` только при изменении — как у WhatsApp Web)
+- Установка — `hosts/tg_gateway/install.sh`, руками и только в порядке переключения: стоп
+  `agent-chat-poll` → `deploy/rabbitmq/tg.sh` → `install.sh` → agent-chat на `source: rabbitmq`.
+  `up.sh` его не зовёт: запуск шлюза при живом `agent-chat-poll` — два читателя одного бота
+- Проверить: `launchctl print gui/<uid>/com.sumarokov.personal-assistant.tg-gateway`,
+  `tail ~/Library/Logs/personal_assistant/tg_gateway.log`, `cat ~/docker/personal_assistant/tg-gateway/state/<бот>/offset`,
+  `docker exec rabbitmq rabbitmqctl list_queues -p tg name messages`
