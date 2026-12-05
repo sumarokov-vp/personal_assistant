@@ -13,6 +13,8 @@
   "queues": [
     {"name": "tg.most", "vhost": "tg", "durable": true, "auto_delete": false,
      "arguments": {"x-queue-type": "classic"}},
+    {"name": "tg.kontainer", "vhost": "tg", "durable": true, "auto_delete": false,
+     "arguments": {"x-queue-type": "classic"}},
     {"name": "tg.unrouted", "vhost": "tg", "durable": true, "auto_delete": false,
      "arguments": {"x-queue-type": "classic"}},
     {"name": "tg.out", "vhost": "tg", "durable": true, "auto_delete": false,
@@ -23,6 +25,8 @@
   "bindings": [
     {"source": "tg", "vhost": "tg", "destination": "tg.most", "destination_type": "queue",
      "routing_key": "most_a_sumarokov_bot.-5522484542", "arguments": {}},
+    {"source": "tg", "vhost": "tg", "destination": "tg.kontainer", "destination_type": "queue",
+     "routing_key": "most_a_sumarokov_bot.-5291453333", "arguments": {}},
     {"source": "tg.unrouted", "vhost": "tg", "destination": "tg.unrouted", "destination_type": "queue",
      "routing_key": "", "arguments": {}},
     {"source": "tg.out", "vhost": "tg", "destination": "tg.out", "destination_type": "queue",
