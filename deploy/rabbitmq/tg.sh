@@ -11,6 +11,8 @@
 #              к которому не привязана ни одна очередь, не теряется
 #              очередь tg.most ← tg по ключу most_a_sumarokov_bot.-5522484542 (чат «Most development»)
 #              очередь tg.kontainer ← tg по ключу most_a_sumarokov_bot.-5291453333 (чат Kontainer)
+#              очередь tg.maehongson ← tg по ключам most_a_sumarokov_bot.-1005646432879 (канал
+#              «Mae Hong Son loop 2027») и most_a_sumarokov_bot.-1005907955188 (его группа обсуждения)
 #   исходящие  exchange tg.out (fanout) → очередь tg.out: шлюз отправляет в Telegram
 #              exchange tg.out.failed (fanout) → очередь tg.out.failed: отказы Telegram без шансов
 # Исходящие идут через fanout-exchange, а не default exchange: право на запись в него не
@@ -23,6 +25,9 @@
 #                                                                    свой ящик, шлёт ответы
 #   tg-kontainer  write ^tg\.out$               read ^tg\.kontainer$  agent-chat чата Kontainer:
 #                                                                    то же для своего ящика
+#   tg-maehongson write ^$                     read ^tg\.maehongson$ скилл telegram-channel проекта
+#                                                                    Mae Hong Son loop 2027: только
+#                                                                    читает (отправка — Bot API напрямую)
 #
 # Пароли живут только в pass и уходят в rabbitmqctl через stdin — не в аргументы процессов,
 # не в файлы, не в вывод:
@@ -178,6 +183,7 @@ main() {
     setup_account tg-gateway '^(tg|tg\.out\.failed)$' '^tg\.out$'
     setup_account tg-most '^tg\.out$' '^tg\.most$'
     setup_account tg-kontainer '^tg\.out$' '^tg\.kontainer$'
+    setup_account tg-maehongson '^$' '^tg\.maehongson$'
     if [ "$CHANGED" -eq 0 ]; then
         say "без изменений"
     else
