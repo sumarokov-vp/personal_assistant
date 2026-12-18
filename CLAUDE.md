@@ -823,6 +823,15 @@ Bot API видит только чаты бота. Вход — `TelegramConvers
 `deploy/rabbitmq/setup.sh`: vhost `assistant`, exchange `agent-notify` (fanout) → очередь `pa.notifications`;
 бот читает её учёткой `pa-consumer` (только read), отправитель пишет учёткой `agent-<источник>` (только write в exchange).
 
+Сам брокер (общий: vhost-ы этой репы и `/` проекта supplements) — `deploy/rabbitmq/compose.yaml`, выкат
+`docker compose -f deploy/rabbitmq/compose.yaml up -d` из корня репы, проект compose `rabbitmq`, данные — вне репы в
+`~/docker/rabbitmq/data`. Три правила оттуда, каждое — после инцидента 17–18.12.2026:
+- `hostname` закреплён (`bd87cff7d684`): узел — `rabbit@<hostname>`, без него пересоздание контейнера поднимает новый
+  узел с пустой базой (без vhost-ов и учёток). Менять только вместе с переименованием узла
+- healthcheck — `nc -z` порта, не `rabbitmq-diagnostics`: тот поднимал Erlang VM на каждую проверку, docker по timeout
+  exec не убивает, процессы копились (50 × beam.smp ≈ 2,8 ГБ) до глобального OOM в VM colima
+- `init: true` и `mem_limit: 768m`. Проверка: `colima ssh -- ps -eo comm | grep -c beam.smp` → `1`
+
 - Потребитель — фоновый поток `agent-notifications` (`start_agent_notifications` в `__main__.py`), pika, prefetch 1.
   Нет `RABBITMQ_URL` — не стартует, строка `RABBITMQ_URL is not set…` в лог. Обрыв или ошибка — лог и
   переподключение через 15 с (`AGENT_NOTIFICATIONS_RECONNECT_SECONDS`); неподтверждённое сообщение брокер отдаст снова

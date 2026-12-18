@@ -1,0 +1,43 @@
+# Общий брокер RabbitMQ на Mac mini (colima): vhost-ы assistant, assistants.sumarokov, tg этой
+# репы и / проекта supplements. Выкат — из корня репы:
+#
+#   docker compose -f deploy/rabbitmq/compose.yaml up -d
+#
+# Данные — вне репы, в ~/docker/rabbitmq/data (RABBITMQ_DATA_DIR). Проект compose называется
+# rabbitmq, как и до переноса сюда из ~/docker/rabbitmq, — контейнер тот же.
+name: rabbitmq
+
+services:
+  rabbitmq:
+    image: rabbitmq:4-management-alpine
+    container_name: rabbitmq
+    # Имя узла RabbitMQ = rabbit@<hostname>, база — ./data/mnesia/rabbit@<hostname>. Без
+    # закреплённого hostname каждое пересоздание контейнера — новый узел с пустой базой (так
+    # и случилось 18.12.2026). bd87cff7d684 — узел, под которым заведены vhost-ы, учётки и
+    # очереди с 20.09.2026; менять только вместе с переименованием узла.
+    hostname: bd87cff7d684
+    restart: unless-stopped
+    # tini как PID 1: дочерние процессы docker exec не остаются висеть под beam
+    init: true
+    # Потолок памяти: watermark брокера (0.6) считается от него, а не от всей VM
+    mem_limit: 768m
+    ports:
+      - "127.0.0.1:5672:5672"
+      - "127.0.0.1:15672:15672"
+    volumes:
+      - ${RABBITMQ_DATA_DIR:-${HOME}/docker/rabbitmq/data}:/var/lib/rabbitmq
+    # Проверка порта busybox-ом, без запуска Erlang VM. Прежний rabbitmq-diagnostics ping
+    # поднимал BEAM на каждую проверку, docker по timeout exec не убивает, и под нагрузкой они
+    # копились: 17.12.2026 — 50 процессов ≈ 2,8 ГБ, глобальный OOM в VM colima.
+    healthcheck:
+      test: ["CMD-SHELL", "timeout 3 nc -z 127.0.0.1 5672"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+
+# Общая сеть с supplements и сервисами ассистента: имена сервисов резолвятся друг другу.
+networks:
+  default:
+    name: infra
+    external: true
