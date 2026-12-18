@@ -11,6 +11,15 @@
       "auto_delete": false,
       "internal": false,
       "arguments": {}
+    },
+    {
+      "name": "agent-notify.dead",
+      "vhost": "assistant",
+      "type": "fanout",
+      "durable": true,
+      "auto_delete": false,
+      "internal": false,
+      "arguments": {}
     }
   ],
   "queues": [
@@ -20,6 +29,17 @@
       "durable": true,
       "auto_delete": false,
       "arguments": {"x-queue-type": "classic"}
+    },
+    {
+      "name": "pa.notifications.dead",
+      "vhost": "assistant",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-queue-type": "classic",
+        "x-max-length": 1000,
+        "x-max-length-bytes": 536870912
+      }
     }
   ],
   "bindings": [
@@ -30,6 +50,24 @@
       "destination_type": "queue",
       "routing_key": "",
       "arguments": {}
+    },
+    {
+      "source": "agent-notify.dead",
+      "vhost": "assistant",
+      "destination": "pa.notifications.dead",
+      "destination_type": "queue",
+      "routing_key": "",
+      "arguments": {}
+    }
+  ],
+  "policies": [
+    {
+      "vhost": "assistant",
+      "name": "pa-notifications-dead-letter",
+      "pattern": "^pa\\.notifications$",
+      "apply-to": "queues",
+      "priority": 0,
+      "definition": {"dead-letter-exchange": "agent-notify.dead"}
     }
   ]
 }

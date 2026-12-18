@@ -1,7 +1,7 @@
 import json
 import logging
 from pathlib import Path
-from unittest.mock import Mock
+from unittest.mock import MagicMock, Mock
 
 import pytest
 from ai_framework import Attachment, ToolContext
@@ -281,6 +281,8 @@ def test_bot_start_registers_file_tools(
 ) -> None:
     for name in ("load_dotenv", "BotApplication", "admit_only_owner", "start_sweeper"):
         monkeypatch.setattr(bot_main, name, Mock())
+    monkeypatch.setattr(bot_main, "MigrationGuard", MagicMock())
+    monkeypatch.setattr(bot_main, "apply_migrations", Mock())
     monkeypatch.setattr(bot_main, "build_attachment_store", Mock())
     monkeypatch.setattr(bot_main, "build_configured_wiki_factory", Mock())
     monkeypatch.setattr(bot_main, "build_wiki_tools", Mock(return_value=[]))

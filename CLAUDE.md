@@ -829,6 +829,11 @@ Bot API видит только чаты бота. Вход — `TelegramConvers
 - Очередь не объявляется: у `pa-consumer` нет configure, её заводит `setup.sh`
 - Источник — свойство `user_id` (брокер сверяет его с учёткой, подделать нельзя), в журнал и владельцу — без
   префикса `agent-`. Без `user_id` или `message_id` — лог и `basic_reject` без повтора
+- Отклонённое без повтора (`basic_reject requeue=False`: нет `user_id`/`message_id`/`filename`, плохой `path`) не
+  пропадает: политика `pa-notifications-dead-letter` (`^pa\.notifications$`, apply-to queues) ведёт его в exchange
+  `agent-notify.dead` (fanout) → очередь `pa.notifications.dead` (до 1000 сообщений / 512 МиБ, старые вытесняются).
+  Политика, а не аргумент очереди — живую очередь не пересоздать; права `pa-consumer` на неё не нужны. В строке
+  отказа в логе — `message_id` и источник (`user_id`); у мёртвого письма — заголовок `x-death` и исходные свойства
 - Журнал — таблица `agent_notifications` (миграция `0002`): `message_id` UNIQUE, `source`, `body`, `published_at`
   (свойство `timestamp`), `received_at`, `delivered_at`. `PostgresAgentNotificationRepository.record` —
   `INSERT … ON CONFLICT DO NOTHING` и возврат записи; `received_between(start, end, source, limit)` — чтение для модели
@@ -836,7 +841,15 @@ Bot API видит только чаты бота. Вход — `TelegramConvers
   4096 (считается в UTF-16, как у Telegram) — несколькими сообщениями, режется по строке, затем по пробелу
 - ack — после отправки и `delivered_at`; повтор уже доставленного `message_id` — ack без второй отправки.
   Упала отправка — сообщение вернётся в очередь при переподключении и уйдёт целиком ещё раз
-- Миграции приложения (`apply_migrations`) применяются на каждом старте бота, перед поллингом, — не только при `DROPBOX_ROOT`
+- Миграции приложения (`apply_migrations`) применяются на каждом старте бота, перед поллингом, — не только при `DROPBOX_ROOT`.
+  Они и миграции bot_framework (внутри `BotApplication(...)`) идут под `MigrationGuard` (`src/app_migrations/services/
+  migration_guard`): сессионная `pg_advisory_lock` с постоянным ключом на `BOT_DB_URL`, которую Postgres снимает сам при
+  обрыве соединения. Блокировка yoyo — строка `yoyo_lock`: процесс, убитый посреди миграций (OOM, SIGKILL), оставляет
+  её навсегда, и каждый следующий старт падал на `LockTimeout` (17.12.2026, 2600+ рестартов); pid в строке ничего не
+  говорит — в контейнере бот всегда pid 1. Под advisory-блокировкой другого живого мигратора нет, поэтому гард удаляет
+  строку `yoyo_lock` (если таблица есть) с WARNING `removed stale yoyo lock (locked, ctime, pid)`. Второй гард ждёт
+  первого (строка `another migrator holds advisory lock … waiting`). Мигрирует эту базу только бот; схему `ai`
+  (миграции ai_framework в `with ai:`) гард не покрывает
 - Инструмент модели `agent_notifications` (`src/ai_tools/agent_notifications/`) — журнал за сутки по `received_at`:
   `date` (по умолчанию сегодня) режется по `OWNER_TIMEZONE`, `source` — без префикса `agent-` (с префиксом тоже
   примет), не больше 50 последних, строкой «время · источник · текст». Регистрируется всегда — от RabbitMQ не
@@ -1016,7 +1029,7 @@ import-linter запрещает ему `ai_framework` и `bot_framework`): ин
 - Бот работает контейнером в colima на Mac mini (linux/arm64). В образе CLI Claude Code из колеса
   `claude-agent-sdk` со встроенными инструментами, выключенными managed settings (см. выше); git и openssh-client —
   для вики, ключи хоста github.com — из `deploy/ssh/known_hosts` (системный known_hosts); typst и jq нет.
-  Деплой — `deploy/up.sh` (скилл `/deploy`), локально, без SSH
+  Деплой — `deploy/up.sh` (скилл `/deploy`), локально, без SSH; `deploy/up.sh bot` — только перечисленные сервисы compose, остальные не пересоздаются
 - `up.sh` берёт секреты из pass (`assistant/personal_assistant/{bot-token,owner-telegram-id,db,claude-oauth-token,voice-recognition-key,obsidian-wiki-deploy-key,spaces-attachments,todoist-token,gmail-oauth-client,gmail-refresh-token,rabbitmq,cases-api-key,scheduler-api-key,scheduler-amqp,whatsapp-web,telegram-user,telegram-app,mcp-key}`,
   `GNUPGHOME=~/docker/personal_assistant/gnupg` — свой GPG-ключ ассистента), собирает из `db` переменную
   `AI_DB_URL` (`options=-csearch_path%3Dai`), разбирает `spaces-attachments` (первая строка — secret key → `ATTACHMENTS_S3_SECRET_KEY`,

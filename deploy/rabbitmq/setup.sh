@@ -7,7 +7,25 @@
 #   deploy/rabbitmq/setup.sh add-source <имя>  учётка отправителя agent-<имя>
 #
 # Топология — definitions.json рядом (без учёток и паролей): exchange agent-notify (fanout)
-# → очередь pa.notifications. Права:
+# → очередь pa.notifications.
+#
+# Мёртвые письма: сообщение, которое бот отклонил без повтора (basic_reject requeue=False —
+# нет user_id, message_id или filename, путь файла вне Personal Assistant/agents/), брокер
+# перекладывает в exchange agent-notify.dead (fanout) → очередь pa.notifications.dead
+# (не больше 1000 сообщений и 512 МиБ, сверх — вытесняются самые старые). Включает это
+# политика pa-notifications-dead-letter (pattern ^pa\.notifications$, apply-to queues,
+# priority 0), а не аргумент x-dead-letter-exchange очереди: аргументы существующей очереди
+# не меняются без её пересоздания, политика ложится на живую очередь. Других политик в vhost
+# assistant нет (assistant_scheduler их не заводит) — перекрывать нечего; заведёшь политику
+# с pattern, задевающим pa.notifications, — у брокера действует одна политика с наибольшим
+# priority, dead-letter-exchange придётся повторить в ней. Права pa-consumer на dead-очередь
+# не нужны: перекладывает брокер. Посмотреть мёртвые:
+#   docker exec rabbitmq rabbitmqctl list_queues -p assistant name messages
+#   rabbitmqadmin -V assistant get queue=pa.notifications.dead ackmode=ack_requeue_true
+# У мёртвого письма — заголовок x-death (причина rejected, исходная очередь) и все исходные
+# свойства (message_id, user_id).
+#
+# Права:
 #   pa-consumer    configure ^$  write ^$              read ^pa\.notifications$
 #   agent-<имя>    configure ^$  write ^agent-notify$  read ^$
 #
@@ -28,6 +46,9 @@ CONTAINER="${RABBITMQ_CONTAINER:-rabbitmq}"
 VHOST="assistant"
 EXCHANGE="agent-notify"
 QUEUE="pa.notifications"
+DEAD_EXCHANGE="agent-notify.dead"
+DEAD_QUEUE="pa.notifications.dead"
+DEAD_LETTER_POLICY="pa-notifications-dead-letter"
 CONSUMER_USER="pa-consumer"
 CONSUMER_ENTRY="assistant/personal_assistant/rabbitmq"
 SOURCE_ROOT="work/local/rabbitmq/assistant-notify"
@@ -106,7 +127,7 @@ setup_topology() {
         f="$(mktemp)" && cat >"$f" &&
         timeout 60 rabbitmqctl --quiet import_definitions --format json "$f"; rc=$?; rm -f "$f"; exit $rc
     ' <"$DEFINITIONS" >/dev/null
-    say "топология $VHOST: exchange $EXCHANGE (fanout) → очередь $QUEUE"
+    say "топология $VHOST: exchange $EXCHANGE (fanout) → очередь $QUEUE, мёртвые — $DEAD_EXCHANGE → $DEAD_QUEUE (политика $DEAD_LETTER_POLICY)"
 }
 
 consumer_password() {
