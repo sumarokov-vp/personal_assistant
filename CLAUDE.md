@@ -1029,7 +1029,7 @@ import-linter запрещает ему `ai_framework` и `bot_framework`): ин
 - Бот работает контейнером в colima на Mac mini (linux/arm64). В образе CLI Claude Code из колеса
   `claude-agent-sdk` со встроенными инструментами, выключенными managed settings (см. выше); git и openssh-client —
   для вики, ключи хоста github.com — из `deploy/ssh/known_hosts` (системный known_hosts); typst и jq нет.
-  Деплой — `deploy/up.sh` (скилл `/deploy`), локально, без SSH
+  Деплой — `deploy/up.sh` (скилл `/deploy`), локально, без SSH; `deploy/up.sh bot` — только перечисленные сервисы compose, остальные не пересоздаются
 - `up.sh` берёт секреты из pass (`assistant/personal_assistant/{bot-token,owner-telegram-id,db,claude-oauth-token,voice-recognition-key,obsidian-wiki-deploy-key,spaces-attachments,todoist-token,gmail-oauth-client,gmail-refresh-token,rabbitmq,cases-api-key,scheduler-api-key,scheduler-amqp,whatsapp-web,telegram-user,telegram-app,mcp-key}`,
   `GNUPGHOME=~/docker/personal_assistant/gnupg` — свой GPG-ключ ассистента), собирает из `db` переменную
   `AI_DB_URL` (`options=-csearch_path%3Dai`), разбирает `spaces-attachments` (первая строка — secret key → `ATTACHMENTS_S3_SECRET_KEY`,

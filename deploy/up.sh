@@ -3,6 +3,9 @@
 # и живут только в окружении этого процесса — в файлы не пишутся. Исключения — deploy-ключ
 # вики (ssh берёт ключ только из файла) и сессия Telegram владельца: они кладутся 0600 в
 # ~/docker/personal_assistant/secrets.
+#
+#   deploy/up.sh              собрать образ и поднять все сервисы compose (bot, mcp)
+#   deploy/up.sh bot          только перечисленные сервисы: остальные контейнеры не пересоздаются
 set -euo pipefail
 
 export GNUPGHOME="$HOME/docker/personal_assistant/gnupg"
@@ -226,4 +229,4 @@ export BOT_TOKEN OWNER_TELEGRAM_ID BOT_DB_URL AI_DB_URL CLAUDE_CODE_OAUTH_TOKEN 
     TELEGRAM_SECRETS_DIR \
     MCP_STATIC_KEY MCP_ALLOWED_PROJECTS
 
-docker compose -f deploy/compose.yaml up -d --build
+docker compose -f deploy/compose.yaml up -d --build "$@"
