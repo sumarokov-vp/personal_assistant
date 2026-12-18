@@ -47,7 +47,7 @@ from src.ai_tools.dropbox_save import DropboxSaveTool
 from src.ai_tools.dropbox_search import DropboxSearchTool
 from src.ai_tools.dropbox_tree import DropboxTreeTool
 from src.ai_tools.dropbox_undo_moves import DropboxUndoMovesTool
-from src.app_migrations import apply_migrations
+from src.app_migrations import MigrationGuard, apply_migrations
 from src.colleague_mail.repos import (
     PostgresColleagueMessageRepository,
     YamlColleagueDirectory,
@@ -644,15 +644,17 @@ def main() -> None:
 
     data_dir = project_root / "data"
 
-    app = BotApplication(
-        bot_token=bot_token,
-        database_url=db_url,
-        redis_url=redis_url,
-        phrases_json_path=data_dir / "phrases.json",
-        languages_json_path=data_dir / "languages.json",
-        roles_json_path=data_dir / "roles.json",
-        use_class_middlewares=True,
-    )
+    with MigrationGuard(db_url):
+        app = BotApplication(
+            bot_token=bot_token,
+            database_url=db_url,
+            redis_url=redis_url,
+            phrases_json_path=data_dir / "phrases.json",
+            languages_json_path=data_dir / "languages.json",
+            roles_json_path=data_dir / "roles.json",
+            use_class_middlewares=True,
+        )
+        apply_migrations(db_url)
     admit_only_owner(app, owner_telegram_id)
 
     attachment_store = build_attachment_store()
@@ -883,7 +885,6 @@ def main() -> None:
         content_types=["text"],
     )
 
-    apply_migrations(db_url)
     start_todoist_mirror(mirror_pass)
     start_agent_notifications(
         rabbitmq_url=getenv("RABBITMQ_URL"),
