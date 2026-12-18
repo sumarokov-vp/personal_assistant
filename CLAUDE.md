@@ -847,9 +847,18 @@ Bot API видит только чаты бота. Вход — `TelegramConvers
   обрыве соединения. Блокировка yoyo — строка `yoyo_lock`: процесс, убитый посреди миграций (OOM, SIGKILL), оставляет
   её навсегда, и каждый следующий старт падал на `LockTimeout` (17.12.2026, 2600+ рестартов); pid в строке ничего не
   говорит — в контейнере бот всегда pid 1. Под advisory-блокировкой другого живого мигратора нет, поэтому гард удаляет
-  строку `yoyo_lock` (если таблица есть) с WARNING `removed stale yoyo lock (locked, ctime, pid)`. Второй гард ждёт
-  первого (строка `another migrator holds advisory lock … waiting`). Мигрирует эту базу только бот; схему `ai`
-  (миграции ai_framework в `with ai:`) гард не покрывает
+  строку `yoyo_lock` (если таблица есть) с WARNING `removed stale yoyo lock <схема>.yoyo_lock (locked, ctime, pid)`.
+  Второй гард ждёт первого (строка `another migrator holds advisory lock … waiting`). Таблица — та, что видна через
+  `search_path` URL гарда (`to_regclass('yoyo_lock')`), то есть та же, что возьмёт yoyo с этим URL. Схему `public` мигрирует только бот
+- Миграции ai_framework (схема `ai`, их зовёт `AIApplication.__enter__`, блокировка — `ai.yoyo_lock`: `AI_DB_URL` несёт
+  `search_path=ai`) идут под тем же гардом на `AI_DB_URL` со своим ключом `AI_MIGRATION_ADVISORY_LOCK_KEY`. Вход —
+  только `with enter_with_ai_migrations_guarded(ai_db_url, ai):` (`GuardedEntry`, `src/app_migrations/services/
+  guarded_entry`): гард берётся, `ai.__enter__` проходит, гард сразу отпускается — на тело `with` он не держится, иначе
+  checkup ждал бы всю жизнь бота. Входов четыре, и все обязаны идти так (гард снимает строку, считая, что живой мигратор
+  схемы держал бы тот же ключ): бот (`workers/bot/__main__.py`), поток `scheduled-runs` (свой `AIApplication`,
+  `consume_scheduled_runs_forever`), `workers.checkup` и `workers.memory_fill` — их `docker exec` запускает рядом с живым
+  ботом. Новый `with ai:` без обёртки — ошибка. Ключи разные: таблицы блокировки разные, а общий ключ взаимно
+  заблокировал бы вложенный вход (гард приложения держится, ai-гард на другом соединении ждёт его вечно)
 - Инструмент модели `agent_notifications` (`src/ai_tools/agent_notifications/`) — журнал за сутки по `received_at`:
   `date` (по умолчанию сегодня) режется по `OWNER_TIMEZONE`, `source` — без префикса `agent-` (с префиксом тоже
   примет), не больше 50 последних, строкой «время · источник · текст». Регистрируется всегда — от RabbitMQ не

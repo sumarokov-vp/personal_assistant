@@ -10,6 +10,7 @@ from src.app_migrations.services.migration_guard.stale_yoyo_lock import StaleYoy
 logger = logging.getLogger(__name__)
 
 MIGRATION_ADVISORY_LOCK_KEY = 0x70615F6D696772
+AI_MIGRATION_ADVISORY_LOCK_KEY = 0x70615F61695F6D67
 
 
 class MigrationGuard:
@@ -50,17 +51,22 @@ class MigrationGuard:
         connection.execute("SELECT pg_advisory_lock(%s)", (self._lock_key,))
 
     def _release_stale_yoyo_locks(self, connection: psycopg.Connection) -> None:
-        table = connection.execute("SELECT to_regclass('yoyo_lock')").fetchone()
-        if table is None or table[0] is None:
+        table = connection.execute(
+            "SELECT relnamespace::regnamespace::text FROM pg_class "
+            "WHERE oid = to_regclass('yoyo_lock')"
+        ).fetchone()
+        if table is None:
             return
+        schema = table[0]
         with connection.cursor(row_factory=class_row(StaleYoyoLock)) as cursor:
             stale_locks = cursor.execute(
                 "DELETE FROM yoyo_lock RETURNING locked, ctime, pid"
             ).fetchall()
         for stale in stale_locks:
             logger.warning(
-                "Migration guard: removed stale yoyo lock (locked=%s, ctime=%s, "
-                "pid=%s) left by a migrator that died holding it",
+                "Migration guard: removed stale yoyo lock %s.yoyo_lock (locked=%s, "
+                "ctime=%s, pid=%s) left by a migrator that died holding it",
+                schema,
                 stale.locked,
                 stale.ctime,
                 stale.pid,
