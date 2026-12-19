@@ -123,25 +123,21 @@ wheels = [
 
 [[package]]
 name = "bot-framework"
-version = "0.8.2"
-source = { registry = "https://pypi.org/simple" }
+version = "0.9.12"
+source = { git = "ssh://git@github.com/sumarokov-vp/bot_framework.git?tag=v0.9.12#25aedaef06fa99baa7a4195c43eb13ad5e2587a2" }
 dependencies = [
+    { name = "psycopg", extra = ["binary"] },
     { name = "pydantic" },
-]
-sdist = { url = "https://files.pythonhosted.org/packages/87/f5/0b8a00dfde44ccf7928c17e054e0c88c2ae1a1153b39219aed2f2aa7e1e1/bot_framework-0.8.2.tar.gz", hash = "sha256:10bd69f56203f0dd1aac86d7ceee4036ec65bd9899fd884eb815041f03ae470f", size = 68596, upload-time = "2026-03-04T05:23:57.133Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/4b/b2/783bbcc4b8bf2888f4e5eb5523c3de6342832da55d80fda9b3f1fe22ea30/bot_framework-0.8.2-py3-none-any.whl", hash = "sha256:053054f7e440feaa5824a375b4dec1e1149579dc85a30cd31005ac5d691530fa", size = 149399, upload-time = "2026-03-04T05:23:58.72Z" },
+    { name = "redis" },
+    { name = "yoyo-migrations" },
 ]
 
 [package.optional-dependencies]
 all = [
     { name = "fastapi" },
     { name = "httpx" },
-    { name = "psycopg", extra = ["binary"] },
     { name = "pytelegrambotapi" },
-    { name = "redis" },
     { name = "uvicorn" },
-    { name = "yoyo-migrations" },
 ]
 
 [[package]]
@@ -1672,7 +1668,7 @@ dev = [
 [package.metadata]
 requires-dist = [
     { name = "ai-bot-framework", extras = ["claude-sdk", "s3"], git = "https://github.com/sumarokov-vp/ai_bot_framework.git?rev=v0.9.5" },
-    { name = "bot-framework", extras = ["all"], specifier = "==0.8.2" },
+    { name = "bot-framework", extras = ["all"], git = "ssh://git@github.com/sumarokov-vp/bot_framework.git?tag=v0.9.12" },
     { name = "cryptography", specifier = ">=50.0.1" },
     { name = "fastmcp", specifier = ">=4,<5" },
     { name = "httpx", specifier = ">=0.28.1" },

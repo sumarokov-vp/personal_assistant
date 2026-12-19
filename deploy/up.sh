@@ -229,4 +229,11 @@ export BOT_TOKEN OWNER_TELEGRAM_ID BOT_DB_URL AI_DB_URL CLAUDE_CODE_OAUTH_TOKEN 
     TELEGRAM_SECRETS_DIR \
     MCP_STATIC_KEY MCP_ALLOWED_PROJECTS
 
+# bot-framework — приватная репа, uv в сборке клонирует её по ssh (RUN --mount=type=ssh в
+# Dockerfile). Ключ — тот, которым эта машина ходит в GitHub по ~/.ssh/config; buildx держит
+# его на клиенте и отдаёт сборке только сокет агента, в образ ключ не попадает.
+BUILD_SSH_KEY="${BUILD_SSH_KEY:-$(ssh -G github.com | awk '$1 == "identityfile" { print $2; exit }')}"
+[[ -f "$BUILD_SSH_KEY" ]] || { echo "Нет ssh-ключа GitHub для сборки: $BUILD_SSH_KEY" >&2; exit 1; }
+export BUILD_SSH_KEY
+
 docker compose -f deploy/compose.yaml up -d --build "$@"

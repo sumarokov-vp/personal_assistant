@@ -6,7 +6,7 @@ readme = "README.md"
 requires-python = ">=3.13"
 dependencies = [
     "ai-bot-framework[claude-sdk,s3]",
-    "bot-framework[all]==0.8.2",
+    "bot-framework[all]",
     "cryptography>=50.0.1",
     "fastmcp>=4,<5",
     "httpx>=0.28.1",
@@ -230,3 +230,4 @@ forbidden_modules = ["ai_framework", "bot_framework", "src.cases", "src.schedule
 
 [tool.uv.sources]
 ai-bot-framework = { git = "https://github.com/sumarokov-vp/ai_bot_framework.git", rev = "v0.9.5" }
+bot-framework = { git = "ssh://git@github.com/sumarokov-vp/bot_framework.git", tag = "v0.9.12" }

@@ -6,17 +6,21 @@
 # Встроенные инструменты CLI выключены managed settings в /etc/claude-code: файл root-овый,
 # грузится всегда, независимо от setting_sources, и пользователь контейнера его не перепишет.
 #
-# Двухэтапная сборка: в builder git нужен, чтобы uv склонировал ai-bot-framework (git-зависимость
-# по тегу, tool.uv.sources в pyproject.toml). В итоговом образе git и openssh-client нужны вики:
+# Двухэтапная сборка: в builder git нужен, чтобы uv склонировал git-зависимости по тегу
+# (tool.uv.sources в pyproject.toml): ai-bot-framework — по https, bot-framework — приватная репа,
+# по ssh. Ключ GitHub в образ не попадает: uv sync идёт с RUN --mount=type=ssh, а сборка —
+# с --ssh default=<ключ> (up.sh и compose.yaml, build.ssh) — buildx держит ключ на клиенте и
+# отдаёт сборке только сокет агента. В итоговом образе git и openssh-client нужны вики:
 # бот клонирует obsidian_wiki по WIKI_REMOTE_URL (ssh) в том WIKI_DIR и пушит правки deploy-ключом.
 # Ключи хоста github.com — из deploy/ssh/known_hosts (сверены с опубликованными отпечатками GitHub),
 # кладутся системным known_hosts: accept-new в GitCli на них уже не срабатывает.
 FROM python:3.13-slim AS builder
 
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends git ca-certificates \
+    && apt-get install -y --no-install-recommends git ca-certificates openssh-client \
     && rm -rf /var/lib/apt/lists/*
 
+COPY deploy/ssh/known_hosts /etc/ssh/ssh_known_hosts
 COPY --from=ghcr.io/astral-sh/uv:latest /uv /usr/local/bin/uv
 
 ENV UV_COMPILE_BYTECODE=1 \
@@ -26,7 +30,7 @@ ENV UV_COMPILE_BYTECODE=1 \
 WORKDIR /app
 
 COPY pyproject.toml uv.lock ./
-RUN uv sync --frozen --no-dev
+RUN --mount=type=ssh uv sync --frozen --no-dev
 
 FROM python:3.13-slim
 
