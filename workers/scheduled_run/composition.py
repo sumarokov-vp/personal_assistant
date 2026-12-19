@@ -8,6 +8,7 @@ from ai_framework import AIApplication, BaseTool, Provider
 from ai_framework.protocols.i_attachment_store import IAttachmentStore
 
 from src.agent_notifications.services.text_splitter import TelegramTextSplitter
+from src.app_migrations import enter_with_ai_migrations_guarded
 from src.chat.actions.system_prompt_builder import SystemPromptBuilder
 from src.scheduled_runs.repos import PostgresScheduledRunRepository
 from src.scheduled_runs.services.due_parser import ScheduleDueParser
@@ -106,9 +107,9 @@ def build_scheduled_run_consumer(
 
 
 def consume_scheduled_runs_forever(
-    ai: AIApplication, consumer: RabbitMqScheduleDueConsumer
+    ai: AIApplication, ai_database_url: str, consumer: RabbitMqScheduleDueConsumer
 ) -> None:
-    with ai:
+    with enter_with_ai_migrations_guarded(ai_database_url, ai):
         while True:
             try:
                 consumer.consume()
@@ -144,7 +145,7 @@ def start_scheduled_runs(
     )
     thread = Thread(
         target=consume_scheduled_runs_forever,
-        args=(ai, consumer),
+        args=(ai, ai_database_url, consumer),
         name="scheduled-runs",
         daemon=True,
     )

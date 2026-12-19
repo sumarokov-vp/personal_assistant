@@ -9,6 +9,7 @@ from src.ai_tools import MemoryShowTool
 from src.ai_tools.checkup_create_task import CheckupCreateTaskTool
 from src.ai_tools.checkup_skip import CheckupSkipTool
 from src.ai_tools.find_tasks import FindTasksTool
+from src.app_migrations import enter_with_ai_migrations_guarded
 from src.chat.actions.system_prompt_builder import SystemPromptBuilder
 from src.checkup.repos import CheckupJournalRepository
 from src.checkup.services.checkup_actions import CheckupActionService
@@ -96,5 +97,5 @@ def run_checkup(
         conversation=ai,
         thread_id=new_thread_id(),
     )
-    with ai:
+    with enter_with_ai_migrations_guarded(fill_env.ai_db_url, ai):
         return checkup.execute()

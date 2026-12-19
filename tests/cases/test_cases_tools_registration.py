@@ -20,6 +20,7 @@ def capture_tools(**kwargs: Any) -> None:
 def bot_start(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(bot_main, "load_dotenv", Mock())
     monkeypatch.setattr(bot_main, "BotApplication", Mock())
+    monkeypatch.setattr(bot_main, "apply_migrations", Mock())
     monkeypatch.setattr(bot_main, "admit_only_owner", Mock())
     monkeypatch.setattr(bot_main, "build_attachment_store", Mock())
     monkeypatch.setattr(bot_main, "start_sweeper", Mock())

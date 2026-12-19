@@ -228,7 +228,7 @@ deploy/                      # Образ и выкат в colima
   `scheduler` — инструменты кейсов и расписаний с разделом «Расписания» (реплики «в пятницу в 10 проверь, ответил ли
   нотариус», первый понедельник месяца, список, отмена; они же в конце `bot`)
   Нативно файл — project settings, а `allowManaged*Only` действует только из managed: запрос разрешения на
-  инструмент бота ловится лишь прогоном в образе — `docker build -f deploy/Dockerfile -t <свой тег> .`, затем
+  инструмент бота ловится лишь прогоном в образе — `docker build --ssh default="$(ssh -G github.com | awk '$1=="identityfile"{print $2; exit}')" -f deploy/Dockerfile -t <свой тег> .`, затем
   `docker run --rm -e CLAUDE_CODE_OAUTH_TOKEN -v "$PWD/scripts:/app/scripts:ro" -v "$PWD/tests:/app/tests:ro" -v "$PWD/deploy:/app/deploy:ro" --entrypoint python <тег> -m scripts.claude_sdk_live_check bot`
 
 Обновил `claude-agent-sdk` в `uv.lock` — прогони `claude_cli_tools_check`: новый инструмент CLI добавляется в `deny`.
@@ -823,12 +823,26 @@ Bot API видит только чаты бота. Вход — `TelegramConvers
 `deploy/rabbitmq/setup.sh`: vhost `assistant`, exchange `agent-notify` (fanout) → очередь `pa.notifications`;
 бот читает её учёткой `pa-consumer` (только read), отправитель пишет учёткой `agent-<источник>` (только write в exchange).
 
+Сам брокер (общий: vhost-ы этой репы и `/` проекта supplements) — `deploy/rabbitmq/compose.yaml`, выкат
+`docker compose -f deploy/rabbitmq/compose.yaml up -d` из корня репы, проект compose `rabbitmq`, данные — вне репы в
+`~/docker/rabbitmq/data`. Три правила оттуда, каждое — после инцидента 17–18.12.2026:
+- `hostname` закреплён (`bd87cff7d684`): узел — `rabbit@<hostname>`, без него пересоздание контейнера поднимает новый
+  узел с пустой базой (без vhost-ов и учёток). Менять только вместе с переименованием узла
+- healthcheck — `nc -z` порта, не `rabbitmq-diagnostics`: тот поднимал Erlang VM на каждую проверку, docker по timeout
+  exec не убивает, процессы копились (50 × beam.smp ≈ 2,8 ГБ) до глобального OOM в VM colima
+- `init: true` и `mem_limit: 768m`. Проверка: `colima ssh -- ps -eo comm | grep -c beam.smp` → `1`
+
 - Потребитель — фоновый поток `agent-notifications` (`start_agent_notifications` в `__main__.py`), pika, prefetch 1.
   Нет `RABBITMQ_URL` — не стартует, строка `RABBITMQ_URL is not set…` в лог. Обрыв или ошибка — лог и
   переподключение через 15 с (`AGENT_NOTIFICATIONS_RECONNECT_SECONDS`); неподтверждённое сообщение брокер отдаст снова
 - Очередь не объявляется: у `pa-consumer` нет configure, её заводит `setup.sh`
 - Источник — свойство `user_id` (брокер сверяет его с учёткой, подделать нельзя), в журнал и владельцу — без
   префикса `agent-`. Без `user_id` или `message_id` — лог и `basic_reject` без повтора
+- Отклонённое без повтора (`basic_reject requeue=False`: нет `user_id`/`message_id`/`filename`, плохой `path`) не
+  пропадает: политика `pa-notifications-dead-letter` (`^pa\.notifications$`, apply-to queues) ведёт его в exchange
+  `agent-notify.dead` (fanout) → очередь `pa.notifications.dead` (до 1000 сообщений / 512 МиБ, старые вытесняются).
+  Политика, а не аргумент очереди — живую очередь не пересоздать; права `pa-consumer` на неё не нужны. В строке
+  отказа в логе — `message_id` и источник (`user_id`); у мёртвого письма — заголовок `x-death` и исходные свойства
 - Журнал — таблица `agent_notifications` (миграция `0002`): `message_id` UNIQUE, `source`, `body`, `published_at`
   (свойство `timestamp`), `received_at`, `delivered_at`. `PostgresAgentNotificationRepository.record` —
   `INSERT … ON CONFLICT DO NOTHING` и возврат записи; `received_between(start, end, source, limit)` — чтение для модели
@@ -836,7 +850,28 @@ Bot API видит только чаты бота. Вход — `TelegramConvers
   4096 (считается в UTF-16, как у Telegram) — несколькими сообщениями, режется по строке, затем по пробелу
 - ack — после отправки и `delivered_at`; повтор уже доставленного `message_id` — ack без второй отправки.
   Упала отправка — сообщение вернётся в очередь при переподключении и уйдёт целиком ещё раз
-- Миграции приложения (`apply_migrations`) применяются на каждом старте бота, перед поллингом, — не только при `DROPBOX_ROOT`
+- Миграции приложения (`apply_migrations`) применяются на каждом старте бота, перед поллингом, — не только при `DROPBOX_ROOT`.
+  Гард — библиотечный (bot_framework v0.9.12, `bot_framework.app.migrations`, `docs/concepts/migrations.md` библиотеки):
+  `MigrationGuard` берёт сессионную `pg_advisory_lock` на своём соединении (Postgres снимает её сам при обрыве) и под ней
+  удаляет строку `yoyo_lock` (если таблица есть, по `search_path` URL) с WARNING `removed stale yoyo lock <схема>.yoyo_lock
+  (locked, ctime, pid)`; второй гард ждёт первого (`another migrator holds advisory lock … waiting`). Зачем: процесс,
+  убитый посреди миграций (OOM, SIGKILL), оставляет строку `yoyo_lock` навсегда, и каждый старт падал на `LockTimeout`
+  (17.12.2026, 2600+ рестартов); pid в строке ничего не говорит — в контейнере бот всегда pid 1
+- Схема `public` (`BOT_DB_URL`): миграции bot_framework (их зовёт сам `BotApplication(...)` при `auto_migrate`) и
+  приложения (`src/app_migrations/runner.py` — `apply_yoyo_migrations(url, sql/)` библиотеки) пишут в одну
+  `public.yoyo_lock`, поэтому у обоих один ключ — библиотечный `MIGRATION_ADVISORY_LOCK_KEY`. Своего гарда для `public` у
+  PA нет. Вызовы идут подряд, а не вложенно: advisory-блокировка не реентерабельна между соединениями, и гард с тем же
+  ключом внутри другого (`with MigrationGuard(url): BotApplication(...)`) ждёт вечно — это ловит
+  `tests/test_bot_migrations_guarded.py`. Схему `public` мигрирует только бот
+- Миграции ai_framework (схема `ai`, их зовёт `AIApplication.__enter__`, блокировка — `ai.yoyo_lock`: `AI_DB_URL` несёт
+  `search_path=ai`) идут под библиотечным `MigrationGuard` на `AI_DB_URL` со своим ключом `AI_MIGRATION_ADVISORY_LOCK_KEY`
+  (`src/app_migrations/services/guarded_entry`). Вход — только `with enter_with_ai_migrations_guarded(ai_db_url, ai):`
+  (`GuardedEntry`): гард берётся, `ai.__enter__` проходит, гард сразу отпускается — на тело `with` он не держится, иначе
+  checkup ждал бы всю жизнь бота. Входов четыре, и все обязаны идти так (гард снимает строку, считая, что живой мигратор
+  схемы держал бы тот же ключ): бот (`workers/bot/__main__.py`), поток `scheduled-runs` (свой `AIApplication`,
+  `consume_scheduled_runs_forever`), `workers.checkup` и `workers.memory_fill` — их `docker exec` запускает рядом с живым
+  ботом. Новый `with ai:` без обёртки — ошибка (`tests/test_ai_entries_scan.py`). Ключ свой, потому что таблица
+  блокировки своя (`ai.yoyo_lock`)
 - Инструмент модели `agent_notifications` (`src/ai_tools/agent_notifications/`) — журнал за сутки по `received_at`:
   `date` (по умолчанию сегодня) режется по `OWNER_TIMEZONE`, `source` — без префикса `agent-` (с префиксом тоже
   примет), не больше 50 последних, строкой «время · источник · текст». Регистрируется всегда — от RabbitMQ не
@@ -994,7 +1029,7 @@ import-linter запрещает ему `ai_framework` и `bot_framework`): ин
 ## Технологический стек
 
 - Python 3.13+
-- bot-framework[all]==0.8.2 — фреймворк для Telegram-ботов
+- bot-framework[all] (git-тег v0.9.12, приватная репа по ssh) — фреймворк для Telegram-ботов, гард миграций yoyo
 - ai-bot-framework[claude-sdk,s3] (git-тег v0.9.5) — AIApplication, память, ClaudeSdkProvider, вложения в S3, картинки в результате инструмента
 - fastmcp 4.x — ядро MCP (Streamable HTTP поверх mcp 2.x)
 - pika — потребитель уведомлений агентов и почта ассистентов (RabbitMQ)
@@ -1016,7 +1051,7 @@ import-linter запрещает ему `ai_framework` и `bot_framework`): ин
 - Бот работает контейнером в colima на Mac mini (linux/arm64). В образе CLI Claude Code из колеса
   `claude-agent-sdk` со встроенными инструментами, выключенными managed settings (см. выше); git и openssh-client —
   для вики, ключи хоста github.com — из `deploy/ssh/known_hosts` (системный known_hosts); typst и jq нет.
-  Деплой — `deploy/up.sh` (скилл `/deploy`), локально, без SSH
+  Деплой — `deploy/up.sh` (скилл `/deploy`), локально, без SSH; `deploy/up.sh bot` — только перечисленные сервисы compose, остальные не пересоздаются
 - `up.sh` берёт секреты из pass (`assistant/personal_assistant/{bot-token,owner-telegram-id,db,claude-oauth-token,voice-recognition-key,obsidian-wiki-deploy-key,spaces-attachments,todoist-token,gmail-oauth-client,gmail-refresh-token,rabbitmq,cases-api-key,scheduler-api-key,scheduler-amqp,whatsapp-web,telegram-user,telegram-app,mcp-key}`,
   `GNUPGHOME=~/docker/personal_assistant/gnupg` — свой GPG-ключ ассистента), собирает из `db` переменную
   `AI_DB_URL` (`options=-csearch_path%3Dai`), разбирает `spaces-attachments` (первая строка — secret key → `ATTACHMENTS_S3_SECRET_KEY`,
@@ -1079,8 +1114,12 @@ import-linter запрещает ему `ai_framework` и `bot_framework`): ин
   и пропадают с ним. Рабочая папка файлов — `/tmp/personal_assistant/files` контейнера, без тома (`PA_WORK_DIR` в compose
   не задаётся — дефолт кода); проверить: `docker exec personal_assistant_bot ls -la /tmp/personal_assistant/files`
 - `docker compose build` без `up.sh` требует заглушки секретов, compose интерполирует `${VAR:?}` и при сборке:
-  `OWNER_TELEGRAM_ID=x TODOIST_TOKEN=x GMAIL_CLIENT_ID=x GMAIL_CLIENT_SECRET=x GMAIL_REFRESH_TOKEN=x BOT_TOKEN=x BOT_DB_URL=x AI_DB_URL=x CLAUDE_CODE_OAUTH_TOKEN=x VOICE_RECOGNITION_API_KEY=x PA_DATA_DIR=x WIKI_DEPLOY_KEY_FILE=x ATTACHMENTS_S3_ENDPOINT=x ATTACHMENTS_S3_BUCKET=x ATTACHMENTS_S3_REGION=x ATTACHMENTS_S3_ACCESS_KEY=x ATTACHMENTS_S3_SECRET_KEY=x DROPBOX_DIR=x RABBITMQ_URL=x ASSISTANT_MAIL_URL=x ASSISTANT_KEY=x ASSISTANT_DIRECTORY_FILE=x CASES_API_KEY=x SCHEDULER_API_KEY=x SCHEDULER_AMQP_URL=x TELEGRAM_SECRETS_DIR=x MCP_STATIC_KEY=x docker compose -f deploy/compose.yaml build`.
-  Эта команда перетегирует `personal_assistant-bot:latest`; проверить сборку, не задевая прод, — `docker build -f deploy/Dockerfile -t <свой тег> .`
+  `OWNER_TELEGRAM_ID=x TODOIST_TOKEN=x GMAIL_CLIENT_ID=x GMAIL_CLIENT_SECRET=x GMAIL_REFRESH_TOKEN=x BOT_TOKEN=x BOT_DB_URL=x AI_DB_URL=x CLAUDE_CODE_OAUTH_TOKEN=x VOICE_RECOGNITION_API_KEY=x PA_DATA_DIR=x WIKI_DEPLOY_KEY_FILE=x ATTACHMENTS_S3_ENDPOINT=x ATTACHMENTS_S3_BUCKET=x ATTACHMENTS_S3_REGION=x ATTACHMENTS_S3_ACCESS_KEY=x ATTACHMENTS_S3_SECRET_KEY=x DROPBOX_DIR=x RABBITMQ_URL=x ASSISTANT_MAIL_URL=x ASSISTANT_KEY=x ASSISTANT_DIRECTORY_FILE=x CASES_API_KEY=x SCHEDULER_API_KEY=x SCHEDULER_AMQP_URL=x TELEGRAM_SECRETS_DIR=x MCP_STATIC_KEY=x BUILD_SSH_KEY=<ssh-ключ GitHub> docker compose -f deploy/compose.yaml build`.
+  Эта команда перетегирует `personal_assistant-bot:latest`; проверить сборку, не задевая прод, — `docker build --ssh default=<ssh-ключ GitHub> -f deploy/Dockerfile -t <свой тег> .`
+- Сборке нужен ssh-ключ GitHub: bot-framework — приватная git-зависимость, `uv sync` в builder идёт с
+  `RUN --mount=type=ssh` (ключ остаётся на клиенте buildx, в образ не попадает). `up.sh` берёт его из `ssh -G github.com`
+  (`IdentityFile` в `~/.ssh/config`) и передаёт compose переменной `BUILD_SSH_KEY` (`build.ssh: default=${BUILD_SSH_KEY}`);
+  перекрыть — задать `BUILD_SSH_KEY` в окружении
 - Одна копия бота на Telegram-токен: нативный запуск и контейнер одновременно не держать
 - Redis база: 4
 

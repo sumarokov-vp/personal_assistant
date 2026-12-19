@@ -68,6 +68,8 @@ services:
     build:
       context: ..
       dockerfile: deploy/Dockerfile
+      ssh:
+        - default=${BUILD_SSH_KEY:?}
     image: personal_assistant-bot:latest
     container_name: personal_assistant_bot
     restart: unless-stopped
@@ -136,6 +138,8 @@ services:
     build:
       context: ..
       dockerfile: deploy/Dockerfile
+      ssh:
+        - default=${BUILD_SSH_KEY:?}
     image: personal_assistant-bot:latest
     container_name: personal_assistant_mcp
     restart: unless-stopped

@@ -86,7 +86,9 @@ class AgentNotificationDelivery:
     ) -> DeliveryOutcome:
         filename = _clean(attachment.filename or "").strip()
         if not filename:
-            logger.warning("Agent file %s rejected: no filename", message_id)
+            logger.warning(
+                "Agent file %s from %s rejected: no filename", message_id, source
+            )
             return DeliveryOutcome.REJECTED
 
         content: bytes | None = attachment.content
@@ -95,8 +97,9 @@ class AgentNotificationDelivery:
             refusal = store.refusal(attachment.path) if store else NO_DROPBOX_REFUSAL
             if store is None or refusal is not None:
                 logger.warning(
-                    "Agent file %s rejected: path=%r — %s",
+                    "Agent file %s from %s rejected: path=%r — %s",
                     message_id,
+                    source,
                     attachment.path,
                     refusal,
                 )

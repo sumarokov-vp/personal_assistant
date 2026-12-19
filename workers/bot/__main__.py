@@ -47,7 +47,7 @@ from src.ai_tools.dropbox_save import DropboxSaveTool
 from src.ai_tools.dropbox_search import DropboxSearchTool
 from src.ai_tools.dropbox_tree import DropboxTreeTool
 from src.ai_tools.dropbox_undo_moves import DropboxUndoMovesTool
-from src.app_migrations import apply_migrations
+from src.app_migrations import apply_migrations, enter_with_ai_migrations_guarded
 from src.colleague_mail.repos import (
     PostgresColleagueMessageRepository,
     YamlColleagueDirectory,
@@ -653,6 +653,7 @@ def main() -> None:
         roles_json_path=data_dir / "roles.json",
         use_class_middlewares=True,
     )
+    apply_migrations(db_url)
     admit_only_owner(app, owner_telegram_id)
 
     attachment_store = build_attachment_store()
@@ -883,7 +884,6 @@ def main() -> None:
         content_types=["text"],
     )
 
-    apply_migrations(db_url)
     start_todoist_mirror(mirror_pass)
     start_agent_notifications(
         rabbitmq_url=getenv("RABBITMQ_URL"),
@@ -903,7 +903,7 @@ def main() -> None:
         at=colleague_digest_at,
     )
 
-    with ai:
+    with enter_with_ai_migrations_guarded(ai_db_url, ai):
         start_scheduled_runs(
             settings=scheduler,
             database_url=db_url,

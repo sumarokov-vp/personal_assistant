@@ -16,6 +16,7 @@ from src.ai_tools.dropbox_search import DropboxSearchTool
 from src.ai_tools.dropbox_tree import DropboxTreeTool
 from src.ai_tools.read_mail.tool import ReadMailTool
 from src.ai_tools.search_mail.tool import SearchMailTool
+from src.app_migrations import enter_with_ai_migrations_guarded
 from src.chat.actions.system_prompt_builder import SystemPromptBuilder
 from src.dropbox.services.boundary.dropbox_access_policy import DropboxAccessPolicy
 from src.dropbox.services.boundary.dropbox_boundary import DropboxBoundary
@@ -219,5 +220,5 @@ def run_memory_fill(env: MemoryFillEnv, prompt_template: str) -> MemoryFillRepor
             max_tool_rounds=env.max_tool_rounds,
         )
         run = build_memory_fill_run(ai, storage, kickoff, new_thread_id())
-        with ai:
+        with enter_with_ai_migrations_guarded(env.ai_db_url, ai):
             return run.execute()
