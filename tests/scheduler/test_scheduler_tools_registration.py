@@ -1,5 +1,5 @@
 from typing import Any
-from unittest.mock import MagicMock, Mock
+from unittest.mock import Mock
 
 import pytest
 
@@ -23,7 +23,6 @@ def capture_start(**kwargs: Any) -> None:
 def bot_start(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(bot_main, "load_dotenv", Mock())
     monkeypatch.setattr(bot_main, "BotApplication", Mock())
-    monkeypatch.setattr(bot_main, "MigrationGuard", MagicMock())
     monkeypatch.setattr(bot_main, "apply_migrations", Mock())
     monkeypatch.setattr(bot_main, "admit_only_owner", Mock())
     monkeypatch.setattr(bot_main, "build_attachment_store", Mock())

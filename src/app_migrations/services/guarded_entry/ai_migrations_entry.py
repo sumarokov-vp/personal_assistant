@@ -1,10 +1,11 @@
 from contextlib import AbstractContextManager
 
-from src.app_migrations.services.guarded_entry.guarded_entry import GuardedEntry
-from src.app_migrations.services.migration_guard import (
+from bot_framework.app.migrations import MigrationGuard
+
+from src.app_migrations.services.guarded_entry.ai_migration_lock_key import (
     AI_MIGRATION_ADVISORY_LOCK_KEY,
-    MigrationGuard,
 )
+from src.app_migrations.services.guarded_entry.guarded_entry import GuardedEntry
 
 
 def enter_with_ai_migrations_guarded[T](

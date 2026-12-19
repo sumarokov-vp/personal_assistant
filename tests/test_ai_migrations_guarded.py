@@ -55,7 +55,6 @@ def test_bot_enters_ai_under_ai_migrations_guard(
     ai_application = Mock(side_effect=lambda **_: "bot ai")
     monkeypatch.setattr(bot_main, "enter_with_ai_migrations_guarded", spy)
     monkeypatch.setattr(bot_main, "AIApplication", ai_application)
-    monkeypatch.setattr(bot_main, "MigrationGuard", MagicMock())
     monkeypatch.setattr(bot_main, "BotApplication", MagicMock())
     monkeypatch.setattr(bot_main, "apply_migrations", Mock())
     monkeypatch.setattr(bot_main, "admit_only_owner", Mock())

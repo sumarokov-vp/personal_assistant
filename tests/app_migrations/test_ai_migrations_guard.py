@@ -8,10 +8,10 @@ import psycopg
 import pytest
 from psycopg import sql
 from ai_framework import AIApplication, Provider
+from bot_framework.app.migrations import MigrationGuard
 
 from src.app_migrations import (
     AI_MIGRATION_ADVISORY_LOCK_KEY,
-    MigrationGuard,
     enter_with_ai_migrations_guarded,
 )
 
@@ -122,7 +122,7 @@ def test_ai_guard_is_released_right_after_entry(
     assert held == 0
 
 
-def test_ai_guard_does_not_wait_for_app_migrations_guard(
+def test_ai_guard_does_not_wait_for_library_migrations_guard(
     database_url: str, ai_database_url: str
 ):
     with (

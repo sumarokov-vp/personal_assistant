@@ -1,6 +1,8 @@
-from unittest.mock import MagicMock, Mock
+from types import TracebackType
+from unittest.mock import Mock
 
 import pytest
+from bot_framework.app.migrations import MIGRATION_ADVISORY_LOCK_KEY, MigrationGuard
 
 from workers.bot import __main__ as bot_main
 
@@ -9,19 +11,44 @@ class StartReached(Exception):  # noqa: N818
     pass
 
 
-def test_bot_and_app_migrations_run_inside_migration_guard(
+class HeldGuards:
+    def __init__(self) -> None:
+        self.keys: list[int] = []
+
+    def install(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        held = self
+
+        def enter(guard: MigrationGuard) -> MigrationGuard:
+            held.keys.append(guard._lock_key)
+            return guard
+
+        def leave(
+            guard: MigrationGuard,
+            exc_type: type[BaseException] | None,
+            exc: BaseException | None,
+            traceback: TracebackType | None,
+        ) -> None:
+            held.keys.remove(guard._lock_key)
+
+        monkeypatch.setattr(MigrationGuard, "__enter__", enter)
+        monkeypatch.setattr(MigrationGuard, "__exit__", leave)
+
+
+def test_bot_and_app_migrations_run_outside_library_guard_key(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    calls: list[str] = []
-    guard = MagicMock()
-    guard.return_value.__enter__.side_effect = lambda: calls.append("guard taken")
-    guard.return_value.__exit__.side_effect = lambda *_: calls.append("guard released")
-    monkeypatch.setattr(bot_main, "MigrationGuard", guard)
+    held = HeldGuards()
+    held.install(monkeypatch)
+    calls: list[tuple[str, list[int]]] = []
     monkeypatch.setattr(
-        bot_main, "BotApplication", Mock(side_effect=lambda **_: calls.append("bot"))
+        bot_main,
+        "BotApplication",
+        Mock(side_effect=lambda **_: calls.append(("bot", list(held.keys)))),
     )
     monkeypatch.setattr(
-        bot_main, "apply_migrations", Mock(side_effect=lambda _: calls.append("app"))
+        bot_main,
+        "apply_migrations",
+        Mock(side_effect=lambda _: calls.append(("app", list(held.keys)))),
     )
     monkeypatch.setattr(bot_main, "admit_only_owner", Mock(side_effect=StartReached))
     monkeypatch.setattr(bot_main, "load_dotenv", Mock())
@@ -38,5 +65,9 @@ def test_bot_and_app_migrations_run_inside_migration_guard(
     with pytest.raises(StartReached):
         bot_main.main()
 
-    guard.assert_called_once_with("postgres://bot-db")
-    assert calls == ["guard taken", "bot", "app", "guard released"]
+    assert [name for name, _ in calls] == ["bot", "app"]
+    for name, keys in calls:
+        assert MIGRATION_ADVISORY_LOCK_KEY not in keys, (
+            f"{name}: гард с ключом библиотеки уже взят снаружи — вложенный гард "
+            "с тем же ключом ждал бы вечно"
+        )
