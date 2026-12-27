@@ -1248,8 +1248,8 @@ WhatsApp Desktop на Mac mini держит переписку в `~/Library/Gro
 
 ### Шлюз Telegram (хостовый сервис)
 
-Единственный читатель `getUpdates` ботов из `hosts/tg_gateway/gateway.yaml` (пока один —
-`most_a_sumarokov_bot`, бот агента владельца в чатах Моста): у токена бота один поток обновлений,
+Единственный читатель `getUpdates` ботов из `hosts/tg_gateway/gateway.yaml` (`most_a_sumarokov_bot` и его
+преемник `sumarokov_personal_assistant_bot`): у токена бота один поток обновлений,
 второй читатель получает 409 или съедает сообщения соседа. Шлюз раскладывает апдейты по очередям
 RabbitMQ, получатели читают свои очереди и отвечают через `tg.out` — токен есть только у шлюза.
 Отдельный uv-проект `hosts/tg_gateway/` (вне образа бота и его mypy/import-linter/pytest), образец
@@ -1257,19 +1257,31 @@ RabbitMQ, получатели читают свои очереди и отве�
 
 - Брокер — vhost `tg`, топологию и учётки заводит `deploy/rabbitmq/tg.sh`: topic-exchange `tg`
   (alternate exchange → `tg.unrouted`), очереди получателей привязываются ключом `<бот>.<chat_id>`
-  (`tg.most` — чат «Most development»); исходящие — fanout `tg.out` → очередь `tg.out`, отказы —
+  (`tg.most` — чат «Most development»), по ключу на каждого бота чата; исходящие — fanout `tg.out` → очередь `tg.out`, отказы —
   fanout `tg.out.failed`. Учётка шлюза `tg-gateway`, пароль — pass `work/local/rabbitmq/tg/tg-gateway`
+- Чаты — `chats` в `gateway.yaml`: `accounts` (учётки брокера, которым можно писать) и `bots` по старшинству,
+  последний — преемник. Добавить чат — элемент в `chats` и привязки в `tg-definitions.json` → `tg.sh` → `install.sh`
+- Передача (`src/tg_gateway/handover/`): действующий — первый из `bots`, пока в чат не добавили преемника, который
+  видит все сообщения (privacy mode выключен или админ; иначе ERROR и действующий прежний). Прежний после перехода
+  публикует только сообщения не позже него; повтор от второго бота узнаётся по отпечатку, не по `message_id`.
+  Состояние — `state/chats/<chat_id>.json`, текстов в нём нет. Откат — удалить преемника из чата либо убрать его из
+  `bots` чата и прогнать `install.sh`
+- Запреты: личка и апдейты без чата не публикуются (`private_chats: drop`, в логе только вид и бот); `chat_id` в
+  `chats` — только отрицательный; исходящее без `user_id`, от учётки не из `accounts` или в чат не из `chats` —
+  отказ `forbidden` без текста, наружу не уходит
+- Один процесс — flock `state/gateway.lock`; контейнер `personal_assistant_bot` читает тем же токеном, что преемник, —
+  одновременно со шлюзом не держать
 - Входящие (поток на бота, своё соединение): `getUpdates` (long polling 25 с) → сырой update JSON
   в `tg` ключом `<бот>.<chat_id>` (chat из любого объекта апдейта, у `callback_query` — из
-  `message`; без чата — `<бот>.none`, ляжет в `tg.unrouted`), publisher confirms. Offset — в
+  `message`; чат не из `chats` ляжет в `tg.unrouted`), publisher confirms. Offset — в
   `~/docker/personal_assistant/tg-gateway/state/<бот>/offset` (число строкой, атомарная запись) и
   только после подтверждения брокером всей пачки: обрыв — пачка придёт снова, получатель
   отличает повтор по `update_id`. Файла нет — стартовый offset из `--initial-offset-file`
   (plist передаёт offset agent-chat `~/.local/state/most-agent-chat/<бот>/offset` — переключение
   без потерь и повторов)
-- Исходящие (один поток, своё соединение, prefetch 1): `{bot, chat_id, text, reply_to_message_id?}`
-  → `sendMessage` (ответ — `reply_parameters` с `allow_sending_without_reply`) → ack после ответа
-  Telegram. 4xx кроме 429, нечитаемое сообщение, неизвестный бот — запись `{message, error,
+- Исходящие (один поток, своё соединение, prefetch 1): `{bot, chat_id, text, reply_to_message_id?,
+  reply_to_bot?}` с `user_id` учётки → `sendMessage` действующим ботом чата (403 или его нет в чате — другим; ответ —
+  `reply_parameters` с `allow_sending_without_reply`) → ack после ответа Telegram. 4xx кроме 429, нечитаемое сообщение, чужая учётка — запись `{message, error,
   failed_at}` в `tg.out.failed` с подтверждением, потом ack. 429 — nack с возвратом и пауза
   `retry_after`; 5xx и сеть — nack и пауза 1→60 с (`connection.sleep`, heartbeat идёт)
 - Сбой брокера или Telegram — лог, пауза, переподключение внутри процесса; упал процесс — поднимет

@@ -9,7 +9,12 @@
 #
 # ВНИМАНИЕ: запуск = шлюз сразу начинает getUpdates. Пока бота читает кто-то ещё (agent-chat-poll),
 # два читателя съедают сообщения друг друга — ставить только в порядке переключения
-# (стоп agent-chat-poll → install.sh → agent-chat на source: rabbitmq).
+# (стоп agent-chat-poll → install.sh → agent-chat на source: rabbitmq). То же с преемником
+# sumarokov_personal_assistant_bot: сначала остановить контейнер personal_assistant_bot — он
+# читает getUpdates тем же токеном.
+#
+# Никто не вошёл в macOS (домена gui/<uid> нет) — рантайм и plist ставятся, агент не грузится:
+# launchd поднимет его сам при входе.
 #
 # Рантайм — не в checkout: SOURCE_DIR rsync'ом копируется в постоянный APP_DIR
 # ~/docker/personal_assistant/tg-gateway/app (переживает удаление worktree), там же .venv
@@ -43,6 +48,7 @@ DOMAIN="gui/$(id -u)"
 PASS_ENTRIES=(
     "work/local/rabbitmq/tg/tg-gateway"
     "work/projects/most/agents/telegram/bot-sumarokov"
+    "assistant/personal_assistant/bot-token"
 )
 
 say() {
@@ -116,6 +122,11 @@ bootstrap_with_retry() {
     done
     launchctl bootstrap "$DOMAIN" "$PLIST"
 }
+
+if ! launchctl print "$DOMAIN" > /dev/null 2>&1; then
+    say "в macOS никто не вошёл (домена $DOMAIN нет) — агент не загружен, поднимется сам при входе в macOS"
+    exit 0
+fi
 
 if launchctl print "$DOMAIN/$LABEL" > /dev/null 2>&1; then
     if [ "$plist_changed" = 1 ]; then

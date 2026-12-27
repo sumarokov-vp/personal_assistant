@@ -6,6 +6,39 @@
 bots:
   - name: most_a_sumarokov_bot
     token_pass_entry: work/projects/most/agents/telegram/bot-sumarokov
+  - name: sumarokov_personal_assistant_bot
+    token_pass_entry: assistant/personal_assistant/bot-token
+
+# Чаты, в которые шлюз пишет и в которых следит за сменой бота.
+# accounts — учётки брокера, чьи сообщения из tg.out сюда уходят; пусто — не пишет никто.
+# bots — боты чата по старшинству: первый — прежний, последний — преемник. Чат переходит к
+# преемнику сам, как только его добавили (и он видит все сообщения).
+# chat_id — только группы и каналы (отрицательный): личку сюда вписать нельзя, шлюз не стартует.
+chats:
+  # Мост — «Most development»
+  - chat_id: -5522484542
+    accounts: [tg-most]
+    bots: [most_a_sumarokov_bot, sumarokov_personal_assistant_bot]
+  # Kontainer
+  - chat_id: -5291453333
+    accounts: [tg-kontainer]
+    bots: [most_a_sumarokov_bot, sumarokov_personal_assistant_bot]
+  # Lorsau
+  - chat_id: -5432118725
+    accounts: [tg-lorsau]
+    bots: [most_a_sumarokov_bot, sumarokov_personal_assistant_bot]
+  # Канал «Mae Hong Son loop 2027» — tg-maehongson только читает
+  - chat_id: -1005646432879
+    accounts: []
+    bots: [most_a_sumarokov_bot, sumarokov_personal_assistant_bot]
+  # Группа обсуждения канала «Mae Hong Son loop 2027»
+  - chat_id: -1005907955188
+    accounts: []
+    bots: [most_a_sumarokov_bot, sumarokov_personal_assistant_bot]
+
+# Личные чаты с ботами и апдейты без чата: drop — не публиковать (в логе только тип и бот),
+# publish — публиковать обычным ключом `<бот>.<chat_id>` (для отдельной очереди лички).
+private_chats: drop
 
 # Брокер — общий RabbitMQ на Mac mini, топологию vhost tg заводит deploy/rabbitmq/tg.sh.
 amqp:

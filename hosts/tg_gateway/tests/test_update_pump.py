@@ -1,9 +1,12 @@
 import json
+import logging
 from pathlib import Path
 from typing import Any
 
 import pytest
 
+from tg_gateway.handover.chat_state_store import ChatStateStore
+from tg_gateway.handover.handover_board import HandoverBoard
 from tg_gateway.inbound.offset_store import OffsetStore
 from tg_gateway.inbound.update_pump import UpdatePump
 from tg_gateway.inbound.update_routing import UpdateRouting
@@ -52,9 +55,22 @@ def message(update_id: int, chat_id: int = CHAT) -> dict[str, Any]:
 
 
 def pump(
-    source: FakeSource, publisher: FakePublisher, offsets: OffsetStore
+    source: FakeSource,
+    publisher: FakePublisher,
+    offsets: OffsetStore,
+    publish_private: bool = False,
 ) -> UpdatePump:
-    return UpdatePump(BOT, source, publisher, offsets, UpdateRouting(), poll_seconds=0)
+    # Чатов под передачей нет: здесь проверяется сам цикл, передача — в test_handover.py
+    return UpdatePump(
+        BOT,
+        source,
+        publisher,
+        offsets,
+        UpdateRouting(),
+        HandoverBoard([], ChatStateStore(Path("unused")), {}),
+        publish_private,
+        poll_seconds=0,
+    )
 
 
 def test_update_published_with_bot_and_chat_key(tmp_path: Path):
@@ -116,3 +132,70 @@ def test_missing_initial_offset_file_reads_from_unconfirmed(tmp_path: Path):
     offsets = OffsetStore(tmp_path / "offset", tmp_path / "absent")
 
     assert offsets.load() is None
+
+
+SENDER = 777000111
+SECRET = "личный текст"
+PRIVATE_UPDATES = [
+    {
+        "update_id": 1,
+        "message": {
+            "from": {"id": SENDER, "first_name": "Имя"},
+            "chat": {"id": SENDER, "type": "private"},
+            "text": SECRET,
+        },
+    },
+    {
+        "update_id": 2,
+        "business_message": {
+            "from": {"id": SENDER},
+            "chat": {"id": SENDER, "type": "private"},
+            "text": SECRET,
+        },
+    },
+    {
+        "update_id": 3,
+        "callback_query": {
+            "from": {"id": SENDER},
+            "message": {"chat": {"id": SENDER, "type": "private"}, "text": SECRET},
+        },
+    },
+    {"update_id": 4, "inline_query": {"from": {"id": SENDER}, "query": SECRET}},
+    {"update_id": 5, "poll": {"id": "1", "question": SECRET}},
+]
+
+
+def test_private_and_chatless_updates_dropped_without_traces_in_log(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+):
+    caplog.set_level(logging.DEBUG)
+    publisher, offsets = FakePublisher(), OffsetStore(tmp_path / "offset")
+
+    pump(FakeSource(PRIVATE_UPDATES), publisher, offsets).pump_once()
+
+    assert publisher.published == []
+    assert offsets.load() == 6
+    assert "business_message" in caplog.text
+    assert BOT in caplog.text
+    for secret in (SECRET, str(SENDER), "Имя"):
+        assert secret not in caplog.text
+
+
+def test_private_updates_published_when_enabled(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+):
+    caplog.set_level(logging.DEBUG)
+    publisher = FakePublisher()
+
+    pump(
+        FakeSource(PRIVATE_UPDATES), publisher, OffsetStore(tmp_path / "offset"), True
+    ).pump_once()
+
+    assert [key for key, _ in publisher.published] == [
+        f"{BOT}.{SENDER}",
+        f"{BOT}.{SENDER}",
+        f"{BOT}.{SENDER}",
+        f"{BOT}.none",
+        f"{BOT}.none",
+    ]
+    assert str(SENDER) not in caplog.text
