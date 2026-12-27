@@ -3,10 +3,12 @@ import re
 import secrets
 import shutil
 from pathlib import Path
+from tempfile import gettempdir
 
 from src.files.work_folder.work_file import WorkFile
 from src.files.work_folder.work_file_not_found_error import WorkFileNotFoundError
 
+DEFAULT_WORK_DIR = Path(gettempdir()) / "personal_assistant" / "files"
 METADATA_NAME = ".work_file.json"
 FALLBACK_NAME = "file"
 FILE_ID_BYTES = 4

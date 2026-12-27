@@ -3,6 +3,12 @@
 #
 #  * network_mode: host не используется — «host» в colima это Linux-VM, а не сам mac,
 #    postgres и redis достижимы по именам в общей внешней сети infra.
+#  * Слушатель (сервис bot) выключен решением владельца 27.12.2026: getUpdates бота читает шлюз
+#    hosts/tg_gateway, второй читатель того же токена получал бы 409. Сервис — в профиле listener:
+#    deploy/up.sh без аргументов его не поднимает, deploy/up.sh bot — поднимает (compose включает
+#    профиль сервиса, названного явно). Вернуть слушателя — сперва убрать бота из gateway.yaml шлюза.
+#    Уже запущенный контейнер профиль не останавливает: docker stop personal_assistant_bot.
+#  * Рассылка владельцу (уведомления агентов, уборка файлов) — сервис notifier ниже.
 #  * Движок — ClaudeSdkProvider ai_framework (Provider.CLAUDE_SDK) по подписке:
 #    CLAUDE_CODE_OAUTH_TOKEN, ключа Claude API нет. Встроенные инструменты CLI выключены
 #    managed settings в образе, у модели только инструменты бота. Сессии CLI живут в $HOME
@@ -65,6 +71,7 @@ name: personal_assistant
 
 services:
   bot:
+    profiles: ["listener"]
     build:
       context: ..
       dockerfile: deploy/Dockerfile
@@ -122,6 +129,32 @@ services:
       - ${TELEGRAM_SECRETS_DIR:?}:/run/secrets/telegram:ro
       - ${ASSISTANT_DIRECTORY_FILE:?}:/run/config/directory.yaml:ro
       # Пустые заглушки поверх закрытых папок; docker монтирует родителя раньше вложенных
+      - ${PA_DATA_DIR:?}/empty:/dropbox/Vault:ro
+      - ${PA_DATA_DIR:?}/empty:/dropbox/03_home/07_ecp/egov.kz:ro
+
+  # Рассылка (workers.notifier): тот же образ, свой composition root. Читает pa.notifications, шлёт
+  # владельцу через sendMessage/sendDocument и убирает файлы старше 24 ч; getUpdates не зовёт, поэтому
+  # живёт рядом со шлюзом на том же токене. Модели, Redis, почты коллег и расписаний нет.
+  # Dropbox — на запись (уборка «Personal Assistant»), с теми же оверлеями закрытых папок, что у bot.
+  notifier:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+      ssh:
+        - default=${BUILD_SSH_KEY:?}
+    image: personal_assistant-bot:latest
+    container_name: personal_assistant_notifier
+    restart: unless-stopped
+    command: ["python", "-m", "workers.notifier"]
+    environment:
+      BOT_TOKEN: ${BOT_TOKEN:?}
+      OWNER_TELEGRAM_ID: ${OWNER_TELEGRAM_ID:?}
+      BOT_DB_URL: ${BOT_DB_URL:?}
+      RABBITMQ_URL: ${RABBITMQ_URL:?}
+      DROPBOX_ROOT: /dropbox
+      LOG_LEVEL: INFO
+    volumes:
+      - ${DROPBOX_DIR:?}:/dropbox
       - ${PA_DATA_DIR:?}/empty:/dropbox/Vault:ro
       - ${PA_DATA_DIR:?}/empty:/dropbox/03_home/07_ecp/egov.kz:ro
 

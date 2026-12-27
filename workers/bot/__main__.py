@@ -2,7 +2,6 @@ from datetime import datetime, time
 from logging import WARNING, basicConfig, getLogger
 from os import getenv
 from pathlib import Path
-from tempfile import gettempdir
 from threading import Thread
 from time import sleep
 from zoneinfo import ZoneInfo
@@ -17,12 +16,6 @@ from dotenv import load_dotenv
 
 from src.access.services.owner_gate import OwnerUpdateGate
 from src.agent_notifications.repos import PostgresAgentNotificationRepository
-from src.agent_notifications.services.delivery import AgentNotificationDelivery
-from src.agent_notifications.services.dropbox_file_store import DropboxAgentFileStore
-from src.agent_notifications.services.rabbitmq_consumer import (
-    RabbitMqNotificationConsumer,
-)
-from src.agent_notifications.services.text_splitter import TelegramTextSplitter
 from src.access.services.update_gate_installer import UpdateGateInstaller
 from src.ai_tools import (
     AgentNotificationsTool,
@@ -73,7 +66,6 @@ from src.dropbox.repos.postgres_dropbox_journal_repository import (
     PostgresDropboxJournalRepository,
 )
 from src.dropbox.repos.postgres_move_plan_repository import PostgresMovePlanRepository
-from src.dropbox.services.boundary.dropbox_access_policy import DropboxAccessPolicy
 from src.dropbox.services.boundary.dropbox_boundary import DropboxBoundary
 from src.dropbox.services.move_canceller.move_plan_canceller import MovePlanCanceller
 from src.dropbox.services.move_executor.move_plan_executor import MovePlanExecutor
@@ -84,11 +76,9 @@ from src.dropbox.services.reader.dropbox_reader import DropboxReader
 from src.dropbox.services.saver.dropbox_file_saver import DropboxFileSaver
 from src.dropbox.services.search.dropbox_search import DropboxSearch
 from src.dropbox.services.tree.dropbox_tree import DropboxTree
-from src.files.overflow.overflow_folder import OVERFLOW_FOLDER_NAME
 from src.files.readers.file_text_reader import FileTextReader
 from src.files.sources.chat_attachments.chat_attachments import ChatAttachments
-from src.files.sweeper.sweeper import Sweeper
-from src.files.work_folder.work_folder import WorkFolder
+from src.files.work_folder.work_folder import DEFAULT_WORK_DIR, WorkFolder
 from src.flows.dropbox_moves import (
     CancelMovePlanHandler,
     ExecuteMovePlanHandler,
@@ -152,6 +142,11 @@ from workers.bot.telegram_tools_factory import (
 )
 from workers.bot.recordings_factory import register_configured_recording_flow
 from workers.bot.transcriber_factory import build_transcriber
+from workers.notifier.composition import (
+    build_dropbox_boundary,
+    start_agent_notifications,
+    start_sweeper,
+)
 from workers.scheduled_run.composition import start_scheduled_runs
 from workers.scheduled_run.scheduler_settings import read_scheduler_settings
 from workers.bot.whatsapp_tools_factory import (
@@ -172,12 +167,8 @@ MAX_IMAGE_BYTES = 5 * 1024 * 1024
 CARD_LANGUAGE = "ru"
 SUBSCRIPTION_HAS_NO_API_KEY = ""
 GMAIL_HTTP_TIMEOUT_SECONDS = 30.0
-DEFAULT_WORK_DIR = Path(gettempdir()) / "personal_assistant" / "files"
-SWEEP_INTERVAL_SECONDS = 60 * 60
-AGENT_NOTIFICATIONS_RECONNECT_SECONDS = 15
 TODOIST_MIRROR_INTERVAL_SECONDS = 10 * 60
 COLLEAGUE_MAIL_RECONNECT_SECONDS = 15
-AGENT_FILE_LIMIT_BYTES = 50 * 1024 * 1024
 
 
 def configure_logging(level: str) -> None:
@@ -204,12 +195,6 @@ def admit_only_owner(app: BotApplication, owner_telegram_id: int) -> None:
     if not isinstance(app.core, TelegramMessageCore):
         raise TypeError("Owner gate requires TelegramMessageCore")
     UpdateGateInstaller(OwnerUpdateGate(owner_telegram_id)).install(app.core.bot)
-
-
-def build_dropbox_boundary(root: Path) -> DropboxBoundary:
-    if not root.is_dir():
-        raise ValueError(f"DROPBOX_ROOT={root} is not a directory")
-    return DropboxBoundary(root=root, policy=DropboxAccessPolicy())
 
 
 def build_dropbox_tools(
@@ -294,74 +279,6 @@ def build_dropbox_save_tool(
             journal=PostgresDropboxJournalRepository(database_url=database_url),
         ),
     )
-
-
-def sweep_forever(sweeper: Sweeper) -> None:
-    while True:
-        try:
-            for path in sweeper.sweep():
-                logger.info("Sweeper removed %s", path)
-        except OSError:
-            logger.exception("Sweeper pass failed")
-        sleep(SWEEP_INTERVAL_SECONDS)
-
-
-def start_sweeper(work_dir: Path, dropbox_root: str | None) -> None:
-    roots = [work_dir]
-    if dropbox_root:
-        roots.append(Path(dropbox_root) / OVERFLOW_FOLDER_NAME)
-    Thread(
-        target=sweep_forever, args=(Sweeper(roots),), name="files-sweeper", daemon=True
-    ).start()
-
-
-def consume_agent_notifications_forever(
-    consumer: RabbitMqNotificationConsumer,
-) -> None:
-    while True:
-        try:
-            consumer.consume()
-        except Exception:
-            logger.exception("Agent notifications consumer failed, reconnecting")
-        sleep(AGENT_NOTIFICATIONS_RECONNECT_SECONDS)
-
-
-def start_agent_notifications(
-    rabbitmq_url: str | None,
-    database_url: str,
-    app: BotApplication,
-    owner_telegram_id: int,
-    dropbox_boundary: DropboxBoundary | None,
-) -> Thread | None:
-    if not rabbitmq_url:
-        logger.info("RABBITMQ_URL is not set, agent notifications consumer not started")
-        return None
-    consumer = RabbitMqNotificationConsumer(
-        rabbitmq_url=rabbitmq_url,
-        delivery=AgentNotificationDelivery(
-            journal=PostgresAgentNotificationRepository(database_url=database_url),
-            message_sender=app.message_sender,
-            document_sender=app.document_sender,
-            splitter=TelegramTextSplitter(),
-            owner_chat_id=owner_telegram_id,
-            file_store=(
-                DropboxAgentFileStore(
-                    dropbox=dropbox_boundary,
-                    size_limit_bytes=AGENT_FILE_LIMIT_BYTES,
-                )
-                if dropbox_boundary is not None
-                else None
-            ),
-        ),
-    )
-    thread = Thread(
-        target=consume_agent_notifications_forever,
-        args=(consumer,),
-        name="agent-notifications",
-        daemon=True,
-    )
-    thread.start()
-    return thread
 
 
 def build_task_rescheduler(
@@ -660,7 +577,7 @@ def main() -> None:
 
     dropbox_root = getenv("DROPBOX_ROOT")
     work_dir = Path(getenv("PA_WORK_DIR", str(DEFAULT_WORK_DIR)))
-    start_sweeper(work_dir, dropbox_root)
+    start_sweeper(work_dir, Path(dropbox_root) if dropbox_root else None)
 
     text_reader = FileTextReader()
     chat_attachments = build_chat_attachments(ai_db_url, attachment_store)
@@ -888,7 +805,8 @@ def main() -> None:
     start_agent_notifications(
         rabbitmq_url=getenv("RABBITMQ_URL"),
         database_url=db_url,
-        app=app,
+        message_sender=app.message_sender,
+        document_sender=app.document_sender,
         owner_telegram_id=owner_telegram_id,
         dropbox_boundary=dropbox_boundary,
     )

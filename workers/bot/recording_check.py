@@ -6,13 +6,12 @@ from datetime import datetime
 from logging import INFO, WARNING, basicConfig, getLogger
 from os import getenv
 from pathlib import Path
-from tempfile import gettempdir
 
 from dotenv import load_dotenv
 from telebot import TeleBot
 
 from src.dropbox.services.boundary.dropbox_boundary import DropboxBoundary
-from src.files.work_folder.work_folder import WorkFolder
+from src.files.work_folder.work_folder import DEFAULT_WORK_DIR, WorkFolder
 from src.flows.recordings.services import (
     ConsoleRecordingOutcome,
     LocalRecordingSource,
@@ -43,7 +42,6 @@ from workers.bot.recordings_factory import (
 )
 from workers.bot.telebot_text_sender import TeleBotTextSender
 
-DEFAULT_WORK_DIR = Path(gettempdir()) / "personal_assistant" / "files"
 DEFAULT_RECOGNITION_URL = "http://localhost:8000"
 CHECK_CHAT_ID = 0
 

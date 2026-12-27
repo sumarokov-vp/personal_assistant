@@ -1,10 +1,12 @@
 ---
 name: deploy
-description: Деплой бота — сборка и перезапуск контейнера в colima на этой машине через deploy/up.sh.
+description: Деплой ассистента — сборка и перезапуск контейнеров (рассылка, ядро MCP) в colima на этой машине через deploy/up.sh.
 allowed-tools: Bash(deploy/up.sh), Bash(docker ps:*), Bash(docker logs:*)
 ---
 
-Деплой локальный: бот работает контейнером в colima на этом Mac mini. Агент devops и SSH не нужны,
+Деплой локальный: рассылка (`notifier`) и ядро MCP работают контейнерами в colima на этом Mac mini. Слушатель
+`bot` выключен решением владельца 27.12.2026 (getUpdates читает шлюз `hosts/tg_gateway`) и без аргументов не
+поднимается. Агент devops и SSH не нужны,
 скрипт запускается прямо из корня проекта:
 
 ```
@@ -39,15 +41,15 @@ deploy/up.sh
 
 Если `pass` просит GPG-пин — это ожидаемо, дождись пользователя.
 
-После запуска проверь, что контейнер жив и бот стартовал:
+После запуска проверь, что контейнер жив и рассылка стартовала:
 
 ```
-docker ps --filter name=personal_assistant_bot
-docker logs --tail 50 personal_assistant_bot
+docker ps --filter name=personal_assistant
+docker logs --tail 50 personal_assistant_notifier
 ```
 
-В логах должно быть `Starting polling...` без трейсбека. Секреты из логов не пересказывай.
+В логах должно быть `Notifier started` и `Consuming agent notifications` без трейсбека. Секреты из логов не пересказывай.
 Сообщи пользователю результат: успех или ошибку с выводом скрипта.
 
-Одновременно может работать только одна копия бота на один Telegram-токен — перед деплоем убедись,
-что бот не запущен где-то ещё (например, нативно через `uv run python -m workers.bot`).
+`deploy/up.sh bot` (слушатель) — только по прямой просьбе владельца и после того, как бот убран из `gateway.yaml`
+шлюза: у одного Telegram-токена может быть только один читатель getUpdates.
