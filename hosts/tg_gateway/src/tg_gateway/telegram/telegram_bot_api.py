@@ -10,18 +10,26 @@ API_BASE = "https://api.telegram.org"
 # Запас сокета сверх long polling: Telegram держит getUpdates до `timeout` секунд
 SOCKET_MARGIN_SECONDS = 15.0
 SEND_TIMEOUT_SECONDS = 30.0
+# Проверка прав идёт под общим замком передачи чатов — ждать её долго нельзя
+RIGHTS_TIMEOUT_SECONDS = 10.0
 
 
 class TelegramBotApi:
-    """Bot API одного бота: getUpdates и sendMessage. Токен живёт только в URL запроса."""
+    """Bot API одного бота: getUpdates, sendMessage и его права в чате.
+
+    Токен живёт только в URL запроса.
+    """
 
     def __init__(self, token: str, api_base: str = API_BASE) -> None:
         self._url = f"{api_base}/bot{token}/"
+        self._bot_id = token.partition(":")[0]
 
     def get_updates(
         self, offset: int | None, timeout_seconds: int
     ) -> list[dict[str, Any]]:
-        params: dict[str, Any] = {"timeout": timeout_seconds}
+        # Пустой allowed_updates — набор по умолчанию (с my_chat_member). Без него Telegram
+        # помнит настройку прежнего читателя бота, и my_chat_member может не прийти
+        params: dict[str, Any] = {"timeout": timeout_seconds, "allowed_updates": []}
         if offset is not None:
             params["offset"] = offset
         result = self._call(
@@ -36,6 +44,27 @@ class TelegramBotApi:
         if not isinstance(result, dict):
             raise TelegramNetworkError("sendMessage: result не объект")
         return result
+
+    def can_read_all_messages(self) -> bool:
+        """privacy mode выключен: бот видит все сообщения групп, а не только обращённые к нему."""
+        result = self._call("getMe", {}, RIGHTS_TIMEOUT_SECONDS)
+        return isinstance(result, dict) and bool(
+            result.get("can_read_all_group_messages")
+        )
+
+    def status_in(self, chat_id: int) -> str | None:
+        """Статус самого бота в чате; None — Telegram его не сказал."""
+        try:
+            result = self._call(
+                "getChatMember",
+                {"chat_id": chat_id, "user_id": int(self._bot_id)},
+                RIGHTS_TIMEOUT_SECONDS,
+            )
+        except TelegramApiError as error:
+            if error.status in (400, 403):
+                return None
+            raise
+        return result.get("status") if isinstance(result, dict) else None
 
     def _call(self, method: str, params: dict[str, Any], timeout: float) -> Any:
         request = urllib.request.Request(  # noqa: S310 — схема фиксирована: https://api.telegram.org

@@ -7,6 +7,9 @@ from pathlib import Path
 from types import FrameType
 
 from tg_gateway.amqp.connection_factory import ConnectionFactory
+from tg_gateway.gateway_lock import GatewayLock, GatewayLockedError
+from tg_gateway.handover.chat_state_store import ChatStateStore
+from tg_gateway.handover.handover_board import HandoverBoard
 from tg_gateway.inbound.inbound_worker import InboundWorker
 from tg_gateway.outbound.outbound_worker import OutboundWorker
 from tg_gateway.outbound.protocols.i_message_sender import IMessageSender
@@ -26,12 +29,13 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
         prog="tg-gateway", description="Шлюз Telegram ↔ RabbitMQ"
     )
     parser.add_argument(
-        "--config", required=True, type=Path, help="yaml настроек (боты, брокер)"
+        "--config", required=True, type=Path, help="yaml настроек (боты, чаты, брокер)"
     )
     parser.add_argument(
         "--state-dir",
         default=DEFAULT_STATE_DIR,
-        help="каталог состояния: <бот>/offset (умолчание %(default)s)",
+        help="каталог состояния: <бот>/offset, chats/<chat_id>.json, gateway.lock ("
+        "умолчание %(default)s)",
     )
     parser.add_argument(
         "--initial-offset-file",
@@ -68,8 +72,11 @@ def main(argv: list[str] | None = None) -> None:
     # pika на INFO пишет каждое соединение — достаточно наших строк
     logging.getLogger("pika").setLevel(logging.WARNING)
     args = parse_args(sys.argv[1:] if argv is None else argv)
+    state_dir = Path(args.state_dir).expanduser()
+    lock = GatewayLock(state_dir / "gateway.lock")
     secrets = PassSecretReader()
     try:
+        lock.acquire()
         settings = SettingsLoader().load(args.config)
         initial = initial_offsets(
             args.initial_offset_file, [bot.name for bot in settings.bots]
@@ -81,10 +88,12 @@ def main(argv: list[str] | None = None) -> None:
         connections = ConnectionFactory(
             settings.amqp, secrets.read(settings.amqp.password_pass_entry)
         )
-    except SettingsError as error:
+    except (SettingsError, GatewayLockedError) as error:
         raise SystemExit(f"tg-gateway: {error}") from None
 
-    state_dir = Path(args.state_dir).expanduser()
+    handover = HandoverBoard(
+        settings.chats, ChatStateStore(state_dir / "chats"), rights=apis
+    )
     stop = threading.Event()
 
     def request_stop(signum: int, _frame: FrameType | None) -> None:
@@ -104,6 +113,8 @@ def main(argv: list[str] | None = None) -> None:
                 exchange=settings.amqp.inbound_exchange,
                 offset_file=state_dir / name / "offset",
                 initial_offset_file=initial.get(name),
+                handover=handover,
+                publish_private=settings.publish_private_chats,
                 stop=stop,
             ).run,
             name=f"in-{name}",
@@ -115,6 +126,8 @@ def main(argv: list[str] | None = None) -> None:
         threading.Thread(
             target=OutboundWorker(
                 senders=senders,
+                chats={chat.chat_id: chat for chat in settings.chats},
+                chat_senders=handover,
                 connections=connections,
                 queue=settings.amqp.outbound_queue,
                 failed_exchange=settings.amqp.failed_exchange,

@@ -6,6 +6,7 @@ from tg_gateway.amqp.confirmed_publisher import ConfirmedPublisher
 from tg_gateway.amqp.connection_factory import ConnectionFactory
 from tg_gateway.inbound.exchange_update_publisher import ExchangeUpdatePublisher
 from tg_gateway.inbound.offset_store import OffsetStore
+from tg_gateway.inbound.protocols.i_chat_handover import IChatHandover
 from tg_gateway.inbound.update_pump import UpdatePump
 from tg_gateway.inbound.update_routing import UpdateRouting
 from tg_gateway.retry_backoff import RetryBackoff
@@ -32,6 +33,8 @@ class InboundWorker:
         exchange: str,
         offset_file: Path,
         initial_offset_file: Path | None,
+        handover: IChatHandover,
+        publish_private: bool,
         stop: threading.Event,
     ) -> None:
         self._bot = bot
@@ -39,6 +42,8 @@ class InboundWorker:
         self._connections = connections
         self._exchange = exchange
         self._offsets = OffsetStore(offset_file, initial_offset_file)
+        self._handover = handover
+        self._publish_private = publish_private
         self._stop = stop
         self._backoff = RetryBackoff()
 
@@ -74,6 +79,8 @@ class InboundWorker:
                 ),
                 offsets=self._offsets,
                 routing=UpdateRouting(),
+                handover=self._handover,
+                publish_private=self._publish_private,
                 poll_seconds=LONG_POLL_SECONDS,
             )
             logger.info("%s: входящие — соединение с брокером открыто", self._bot)

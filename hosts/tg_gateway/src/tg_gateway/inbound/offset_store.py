@@ -1,6 +1,7 @@
 import logging
-import os
 from pathlib import Path
+
+from tg_gateway.atomic_file import write_atomically
 
 logger = logging.getLogger("tg_gateway")
 
@@ -10,7 +11,6 @@ class OffsetStore:
 
     Файла состояния нет — стартовый offset берётся из initial_file (offset agent-chat при
     переключении); нет и его — None: Telegram отдаст всё неподтверждённое.
-    Запись атомарна (tmp + fsync + rename): обрыв посреди записи не оставит битый файл.
     """
 
     def __init__(self, file: Path, initial_file: Path | None = None) -> None:
@@ -33,13 +33,7 @@ class OffsetStore:
         return offset
 
     def save(self, offset: int) -> None:
-        self._file.parent.mkdir(parents=True, exist_ok=True)
-        tmp = self._file.with_name(self._file.name + ".tmp")
-        with tmp.open("w") as handle:
-            handle.write(f"{offset}\n")
-            handle.flush()
-            os.fsync(handle.fileno())
-        tmp.replace(self._file)
+        write_atomically(self._file, f"{offset}\n")
 
     @staticmethod
     def _parse(file: Path) -> int | None:

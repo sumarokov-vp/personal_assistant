@@ -9,13 +9,17 @@
 #   входящие   exchange tg (topic), ключ маршрута <бот>.<chat_id>, бот — его username;
 #              alternate-exchange tg.unrouted (fanout) → очередь tg.unrouted: апдейт чата,
 #              к которому не привязана ни одна очередь, не теряется
-#              очередь tg.most ← tg по ключу most_a_sumarokov_bot.-5522484542 (чат «Most development»)
-#              очередь tg.kontainer ← tg по ключу most_a_sumarokov_bot.-5291453333 (чат Kontainer)
-#              очередь tg.maehongson ← tg по ключам most_a_sumarokov_bot.-1005646432879 (канал
-#              «Mae Hong Son loop 2027») и most_a_sumarokov_bot.-1005907955188 (его группа обсуждения)
-#              очередь tg.lorsau ← tg по ключу most_a_sumarokov_bot.-5432118725 (чат Lorsau)
+#              Чат привязан к очереди двумя ключами — по одному на бота: прежнего
+#              most_a_sumarokov_bot и преемника sumarokov_personal_assistant_bot. Дважды сообщение
+#              не придёт: чьи апдейты чата публиковать, решает шлюз (chats в gateway.yaml)
+#              очередь tg.most ← <бот>.-5522484542 (чат «Most development»)
+#              очередь tg.kontainer ← <бот>.-5291453333 (чат Kontainer)
+#              очередь tg.maehongson ← <бот>.-1005646432879 (канал «Mae Hong Son loop 2027»)
+#              и <бот>.-1005907955188 (его группа обсуждения)
+#              очередь tg.lorsau ← <бот>.-5432118725 (чат Lorsau)
 #   исходящие  exchange tg.out (fanout) → очередь tg.out: шлюз отправляет в Telegram
 #              exchange tg.out.failed (fanout) → очередь tg.out.failed: отказы Telegram без шансов
+#              и сообщения учёток, которым писать в этот чат нельзя (accounts в gateway.yaml)
 # Исходящие идут через fanout-exchange, а не default exchange: право на запись в него не
 # открывает запись в любую очередь.
 #
