@@ -1,11 +1,14 @@
 #!/usr/bin/env bash
-# Сборка и запуск бота в colima. Секреты берутся из pass (ветка ассистента, свой GPG-ключ)
+# Сборка и запуск контейнеров ассистента в colima. Секреты берутся из pass (ветка ассистента, свой GPG-ключ)
 # и живут только в окружении этого процесса — в файлы не пишутся. Исключения — deploy-ключ
 # вики (ssh берёт ключ только из файла) и сессия Telegram владельца: они кладутся 0600 в
 # ~/docker/personal_assistant/secrets.
 #
-#   deploy/up.sh              собрать образ и поднять все сервисы compose (bot, mcp)
-#   deploy/up.sh bot          только перечисленные сервисы: остальные контейнеры не пересоздаются
+#   deploy/up.sh              собрать образ и поднять сервисы без профиля (notifier, mcp)
+#   deploy/up.sh notifier     только перечисленные сервисы: остальные контейнеры не пересоздаются
+#   deploy/up.sh bot          слушатель Telegram (профиль listener). Выключен решением владельца
+#                             27.12.2026: getUpdates читает шлюз hosts/tg_gateway. Поднимать, только
+#                             убрав бота из gateway.yaml шлюза, — иначе два читателя одного токена
 set -euo pipefail
 
 export GNUPGHOME="$HOME/docker/personal_assistant/gnupg"
@@ -191,15 +194,26 @@ if [ -n "$(ls -A "$EMPTY_DIR")" ]; then
     exit 1
 fi
 
+# Хостовые службы WhatsApp (ниже) — launchd: без входа в macOS они не ставятся. Выкату одной
+# рассылки (up.sh notifier) они не нужны и мешать ему не должны
+HOST_SERVICES=1
+if [ "$*" = "notifier" ]; then
+    HOST_SERVICES=0
+fi
+
 # Снимок WhatsApp: launchd-агент хоста копирует базу и медиа WhatsApp Desktop в
 # $PA_DATA_DIR/whatsapp. VM colima к папке WhatsApp не обращается никогда — только к снимку
-src/whatsapp/macos_desktop/host/install.sh
+if [ "$HOST_SERVICES" = 1 ]; then
+    src/whatsapp/macos_desktop/host/install.sh
+fi
 
 # WhatsApp Web: хостовый сервис на Mac mini (Chromium/Playwright, launchd-агент
 # com.sumarokov.personal-assistant.whatsapp-web) — запасной путь бота за документами, которые
 # WhatsApp уже удалил с CDN. install.sh сам заводит pass-запись с ключом и номером (первый
 # запуск) и учётку RabbitMQ agent-whatsapp-web; здесь берём только ключ, чтобы отдать боту.
-hosts/whatsapp_web/install.sh
+if [ "$HOST_SERVICES" = 1 ]; then
+    hosts/whatsapp_web/install.sh
+fi
 WHATSAPP_WEB_URL="http://host.docker.internal:18790"
 WHATSAPP_WEB_TOKEN="$(pass_first_line "$PASS_ROOT/whatsapp-web")"
 

@@ -117,6 +117,14 @@ name = "bot and mcp core are independent composition roots"
 type = "independence"
 modules = ["workers.bot", "workers.mcp"]
 
+# Рассылка владельцу живёт без слушателя: ни бота, ни модели в её процессе нет. Independence здесь
+# не годится — бот сам берёт потребителя уведомлений и уборщика из workers.notifier.composition
+[[tool.importlinter.contracts]]
+name = "notifier knows neither the bot nor the model"
+type = "forbidden"
+source_modules = ["workers.notifier"]
+forbidden_modules = ["workers.bot", "workers.checkup", "workers.mcp", "workers.memory_fill", "workers.scheduled_run", "ai_framework", "src.ai_tools", "src.chat", "src.colleague_mail", "src.scheduled_runs", "src.scheduler", "src.todoist"]
+
 # Контексты src не импортируют друг друга: связывает их только composition root
 [[tool.importlinter.contracts]]
 name = "src contexts independence"
