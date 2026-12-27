@@ -1,11 +1,14 @@
 #!/usr/bin/env bash
-# Сборка и запуск бота в colima. Секреты берутся из pass (ветка ассистента, свой GPG-ключ)
+# Сборка и запуск контейнеров ассистента в colima. Секреты берутся из pass (ветка ассистента, свой GPG-ключ)
 # и живут только в окружении этого процесса — в файлы не пишутся. Исключения — deploy-ключ
 # вики (ssh берёт ключ только из файла) и сессия Telegram владельца: они кладутся 0600 в
 # ~/docker/personal_assistant/secrets.
 #
-#   deploy/up.sh              собрать образ и поднять все сервисы compose (bot, mcp)
-#   deploy/up.sh bot          только перечисленные сервисы: остальные контейнеры не пересоздаются
+#   deploy/up.sh              собрать образ и поднять сервисы без профиля (notifier, mcp)
+#   deploy/up.sh notifier     только перечисленные сервисы: остальные контейнеры не пересоздаются
+#   deploy/up.sh bot          слушатель Telegram (профиль listener). Выключен решением владельца
+#                             27.12.2026: getUpdates читает шлюз hosts/tg_gateway. Поднимать, только
+#                             убрав бота из gateway.yaml шлюза, — иначе два читателя одного токена
 set -euo pipefail
 
 export GNUPGHOME="$HOME/docker/personal_assistant/gnupg"

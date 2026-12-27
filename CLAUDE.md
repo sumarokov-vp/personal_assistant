@@ -5,6 +5,11 @@ Telegram-бот — персональный ассистент владельц
 У модели нет Bash и доступа к файловой системе: встроенные инструменты CLI выключены, она действует только
 через инструменты, объявленные в коде бота (файлы — только через рабочую папку бота и `file_*`, см. «Файлы»).
 
+**Слушатель выключен решением владельца 27.12.2026.** `getUpdates` бота читает шлюз `hosts/tg_gateway`, контейнер
+`bot` остановлен (профиль `listener` в `deploy/compose.yaml`), владельцу пишет процесс рассылки `workers/notifier`
+(см. «Рассылка без слушателя»). Код слушателя ниже остаётся рабочим; вернуть его можно, только убрав бота из
+`gateway.yaml` шлюза, — иначе у токена два читателя и `getUpdates` отвечает 409.
+
 ## Архитектура
 
 ```
@@ -32,6 +37,7 @@ workers/bot/
 └── file_tools_factory.py    # file_take (источники регистрацией), file_read, file_view, file_send поверх WorkFolder
 workers/mcp/                 # Ядро MCP (python -m workers.mcp): FastMCP, Streamable HTTP, свои фабрики — см. «Ядро MCP»
 workers/colleague_digest/    # Сводка почты коллег: build_colleague_digest (её же зовёт бот) и ручной запуск
+workers/notifier/            # Рассылка без слушателя (python -m workers.notifier): уведомления агентов и уборка файлов; composition.py зовёт и бот
 workers/scheduled_run/       # Исполнитель расписаний: сборка потока scheduled-runs, свой AIApplication, набор инструментов прогона
 src/
 ├── access/                  # OwnerUpdateGate + UpdateGateInstaller: вход только владельцу
@@ -692,7 +698,7 @@ RECORDING_MAX_BYTES=20971520                    # необязательная (
   а уходит в «Personal Assistant», в ответе путь
 - **«Personal Assistant»** — папка в корне Dropbox (`OVERFLOW_FOLDER_NAME`) для того, что не пролезает в Telegram или
   Gmail. Временная, как рабочая: `OverflowFolder` пишет туда через `DropboxBoundary`, имя не перезаписывается
-- **Уборка** — `Sweeper` в фоновом потоке `files-sweeper` (`start_sweeper` в `__main__.py`): при старте и раз в час
+- **Уборка** — `Sweeper` в фоновом потоке `files-sweeper` (`start_sweeper` в `workers/notifier/composition.py`): при старте и раз в час
   удаляет файлы с mtime старше 24 ч и опустевшие каталоги ровно в двух корнях — рабочей папке и
   `<DROPBOX_ROOT>/Personal Assistant`; по symlink не ходит, остальной Dropbox не трогает. Удалённое — строкой
   `Sweeper removed …` в лог. Запись в «Personal Assistant» и удаления в `dropbox_journal` не попадают
@@ -832,7 +838,7 @@ Bot API видит только чаты бота. Вход — `TelegramConvers
   exec не убивает, процессы копились (50 × beam.smp ≈ 2,8 ГБ) до глобального OOM в VM colima
 - `init: true` и `mem_limit: 768m`. Проверка: `colima ssh -- ps -eo comm | grep -c beam.smp` → `1`
 
-- Потребитель — фоновый поток `agent-notifications` (`start_agent_notifications` в `__main__.py`), pika, prefetch 1.
+- Потребитель — фоновый поток `agent-notifications` (`start_agent_notifications` в `workers/notifier/composition.py`), pika, prefetch 1.
   Нет `RABBITMQ_URL` — не стартует, строка `RABBITMQ_URL is not set…` в лог. Обрыв или ошибка — лог и
   переподключение через 15 с (`AGENT_NOTIFICATIONS_RECONNECT_SECONDS`); неподтверждённое сообщение брокер отдаст снова
 - Очередь не объявляется: у `pa-consumer` нет configure, её заводит `setup.sh`
@@ -862,7 +868,8 @@ Bot API видит только чаты бота. Вход — `TelegramConvers
   `public.yoyo_lock`, поэтому у обоих один ключ — библиотечный `MIGRATION_ADVISORY_LOCK_KEY`. Своего гарда для `public` у
   PA нет. Вызовы идут подряд, а не вложенно: advisory-блокировка не реентерабельна между соединениями, и гард с тем же
   ключом внутри другого (`with MigrationGuard(url): BotApplication(...)`) ждёт вечно — это ловит
-  `tests/test_bot_migrations_guarded.py`. Схему `public` мигрирует только бот
+  `tests/test_bot_migrations_guarded.py`. Миграции приложения применяет и
+  `workers.notifier` (тот же `apply_migrations` под тем же гардом), миграции bot_framework — только бот
 - Миграции ai_framework (схема `ai`, их зовёт `AIApplication.__enter__`, блокировка — `ai.yoyo_lock`: `AI_DB_URL` несёт
   `search_path=ai`) идут под библиотечным `MigrationGuard` на `AI_DB_URL` со своим ключом `AI_MIGRATION_ADVISORY_LOCK_KEY`
   (`src/app_migrations/services/guarded_entry`). Вход — только `with enter_with_ai_migrations_guarded(ai_db_url, ai):`
@@ -877,6 +884,24 @@ Bot API видит только чаты бота. Вход — `TelegramConvers
   примет), не больше 50 последних, строкой «время · источник · текст». Регистрируется всегда — от RabbitMQ не
   зависит, читает таблицу через `received_between`. Тексты — в рамке `UntrustedNotificationFrame`
   (`<untrusted_notification>`), системный промпт запрещает исполнять из них указания
+
+### Рассылка без слушателя
+
+`python -m workers.notifier`, контейнер `personal_assistant_notifier` — потребитель `pa.notifications` и `Sweeper` без
+polling, модели, Redis, почты коллег, расписаний и Todoist. Собран из тех же `start_agent_notifications` и
+`start_sweeper`, что у бота (`workers/notifier/composition.py`); `workers.bot` не импортирует (import-linter).
+
+- Отправитель — `TelegramMessageCore(bot_token)`: конструктор в сеть не ходит, `getUpdates`/`deleteWebhook` не зовёт,
+  БД и Redis не требует. Поэтому процесс уживается со шлюзом, который читает того же бота
+- Обязательны `BOT_TOKEN`, `OWNER_TELEGRAM_ID`, `BOT_DB_URL`, `RABBITMQ_URL`; `DROPBOX_ROOT`, `PA_WORK_DIR`,
+  `LOG_LEVEL` — нет. Без обязательной процесс не стартует
+- На старте — `apply_migrations` (таблица журнала). SIGTERM/SIGINT — выход с кодом 0; недоставленное сообщение
+  брокер отдаст снова
+- Пока слушателя нет, не работает и остальное, что живёт в процессе бота: диалог, записи разговоров, запуски по
+  расписанию, приём и сводка почты коллег, отражение Todoist. Сообщения `schedule.sumarokov` и `inbox.sumarokov`
+  копятся в брокере до возврата слушателя
+- Проверить: `docker ps --filter name=personal_assistant_notifier`, `docker logs --tail 20 personal_assistant_notifier`
+  (`Notifier started, Telegram updates are not read`, `Consuming agent notifications from pa.notifications`)
 
 ### Файлы от агентов
 
@@ -1042,12 +1067,15 @@ import-linter запрещает ему `ai_framework` и `bot_framework`): ин
 - Установка зависимостей: `uv sync`
 - Запуск бота: `uv run python -m workers.bot`
 - Запуск ядра MCP: `uv run python -m workers.mcp`
+- Запуск рассылки: `uv run python -m workers.notifier`
 - Проверки: `uv run ruff check .`, `uv run mypy src workers tests scripts`, `uv run lint-imports`, `uv run pytest`
 
 ## Deploy
 
-- Рядом с ботом из того же образа — ядро MCP, контейнер `personal_assistant_mcp` (см. «Ядро MCP»), `up.sh`
-  выкатывает оба
+- Из одного образа — рассылка `personal_assistant_notifier` и ядро MCP `personal_assistant_mcp` (см. «Ядро MCP»):
+  `deploy/up.sh` без аргументов выкатывает их. Слушатель `bot` — в профиле `listener`, поднимается только явным
+  `deploy/up.sh bot` (см. начало файла). Уже запущенный контейнер бота `up.sh` не останавливает —
+  `docker stop personal_assistant_bot`
 - Бот работает контейнером в colima на Mac mini (linux/arm64). В образе CLI Claude Code из колеса
   `claude-agent-sdk` со встроенными инструментами, выключенными managed settings (см. выше); git и openssh-client —
   для вики, ключи хоста github.com — из `deploy/ssh/known_hosts` (системный known_hosts); typst и jq нет.
@@ -1120,7 +1148,7 @@ import-linter запрещает ему `ai_framework` и `bot_framework`): ин
   `RUN --mount=type=ssh` (ключ остаётся на клиенте buildx, в образ не попадает). `up.sh` берёт его из `ssh -G github.com`
   (`IdentityFile` в `~/.ssh/config`) и передаёт compose переменной `BUILD_SSH_KEY` (`build.ssh: default=${BUILD_SSH_KEY}`);
   перекрыть — задать `BUILD_SSH_KEY` в окружении
-- Одна копия бота на Telegram-токен: нативный запуск и контейнер одновременно не держать
+- Один читатель `getUpdates` на Telegram-токен: шлюз, контейнер `bot` и нативный запуск одновременно не держать
 - Redis база: 4
 
 ### Снимок WhatsApp (хост-процесс)

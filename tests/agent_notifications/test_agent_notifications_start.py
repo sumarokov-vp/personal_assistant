@@ -3,7 +3,7 @@ from unittest.mock import Mock
 
 import pytest
 
-from workers.bot import __main__ as bot_main
+from workers.notifier import composition
 
 
 @pytest.mark.parametrize("rabbitmq_url", [None, ""])
@@ -13,13 +13,14 @@ def test_consumer_does_not_start_without_rabbitmq_url(
     rabbitmq_url: str | None,
 ) -> None:
     thread_factory = Mock()
-    monkeypatch.setattr(bot_main, "Thread", thread_factory)
+    monkeypatch.setattr(composition, "Thread", thread_factory)
 
     with caplog.at_level(logging.INFO):
-        started = bot_main.start_agent_notifications(
+        started = composition.start_agent_notifications(
             rabbitmq_url=rabbitmq_url,
             database_url="postgres://unused",
-            app=Mock(),
+            message_sender=Mock(),
+            document_sender=Mock(),
             owner_telegram_id=42,
             dropbox_boundary=None,
         )
